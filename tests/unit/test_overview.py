@@ -584,3 +584,39 @@ def test_the_request_kinds_that_link_a_campaign_are_the_teams(tracked):
     assert store.link_requests_to_campaigns() == 0  # switched off
     store.set_campaign_settings({"tracking_kinds": ["Impulsionar"]})
     assert store.link_requests_to_campaigns() == 1
+
+
+def test_alerts_open_pedidos_only_where_the_team_mapped_them():
+    """`opening`: for each row, the flags the team mapped to a pedido kind become one pedido
+    per kind (two flags on one kind make one, both sentences in it); a (client, kind) in
+    `recent` (one open, or opened in the last days) opens nothing; unmapped flags nothing."""
+
+    def flag(key, text, level=WATCH):
+        return {"key": key, "level": level, "text": text}
+
+    rows = [
+        {
+            "id": 1,
+            "flags": [
+                flag("balance", "saldo para 2 dias", ACT),
+                flag("unseen", "sem análise há 3 dias", NOTE),
+            ],
+        },
+        {"id": 2, "flags": [flag("volume", "resultados caíram 40% com o mesmo investimento")]},
+        {"id": 3, "flags": [flag("volume", "cliques caíram 35% com o mesmo investimento")]},
+        {
+            "id": 4,
+            "flags": [
+                flag("stopped", "sem entrega desde ontem", ACT),
+                flag("balance", "saldo acaba hoje", ACT),
+            ],
+        },
+        {"id": 5, "flags": []},
+    ]
+    open_on = {"balance": "Ajustar verba", "stopped": "Ajustar verba", "volume": "Novos criativos"}
+    assert overview.opening(rows, open_on, recent={(3, "Novos criativos")}) == [
+        (1, "Ajustar verba", "saldo para 2 dias"),
+        (2, "Novos criativos", "resultados caíram 40% com o mesmo investimento"),
+        (4, "Ajustar verba", "sem entrega desde ontem; saldo acaba hoje"),
+    ]
+    assert overview.opening(rows, {}, recent=set()) == []

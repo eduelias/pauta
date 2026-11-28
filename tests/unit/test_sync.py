@@ -50,6 +50,7 @@ def test_run_syncs_linked_accounts_and_fetches_history(team, caplog):
         "insight_rows": out["insight_rows"],
         "errors": [],
         "linked": 0,
+        "opened": 0,  # nothing mapped in Configurações → Campanhas
     }
     # last two days for every live campaign, plus each new campaign's history to its start
     assert days(store, "23850001") == [

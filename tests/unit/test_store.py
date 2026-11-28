@@ -509,3 +509,35 @@ def test_schema_v6_opens_a_cycle_for_every_active_client(tmp_path):
     Store(tmp_path / "old.db")  # opening again doesn't double the cycles
     with store.db() as db:
         assert db.execute("SELECT COUNT(*) FROM billing").fetchone()[0] == 1
+
+
+def test_recent_kinds_are_the_open_ones_and_the_ones_opened_since(store):
+    """What an alert must not open again: a (client, kind) with a pedido still open, or
+    one created on or after `since`, whatever became of it."""
+    a = store.save_client({"name": "Cliente A"})["id"]
+    b = store.save_client({"name": "Cliente B"})["id"]
+    old = store.create_request({"client": a, "kind": "Novos criativos", "what": "x"}, None)
+    store.create_request(
+        {"client": a, "kind": "Ajustar verba", "what": "y", "status": "done"}, None
+    )
+    store.create_request(
+        {"client": b, "kind": "Ajustar verba", "what": "z", "status": "cancelled"}, None
+    )
+    with store.db() as db:
+        db.execute("UPDATE request SET created='2026-01-01 10:00:00'")
+    assert store.recent_kinds("2026-02-01") == {(a, "Novos criativos")}  # only the open one
+    assert store.recent_kinds("2026-01-01") == {
+        (a, "Novos criativos"),
+        (a, "Ajustar verba"),
+        (b, "Ajustar verba"),
+    }
+    store.update_request(old["id"], {"status": "done"}, None)
+    assert store.recent_kinds("2026-02-01") == set()
+
+
+def test_a_pedido_an_alert_opened_says_so_on_its_timeline(store):
+    c = store.save_client({"name": "Cliente A"})["id"]
+    r = store.create_request({"client": c, "kind": "Ajustar verba", "what": "x"}, None, alert=True)
+    events = [(e["kind"], e["text"], e["account"]) for e in r["events"]]
+    assert events == [("created", "alerta", None)]
+    assert r["created_by"] is None and r["status"] == "todo" and r["priority"] == "Média"

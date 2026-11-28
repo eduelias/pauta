@@ -43,7 +43,7 @@ import time
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
 
-from . import obs
+from . import obs, overview
 from .db import CAMPAIGN_STATES, Store
 from .meta import DEFAULT_PERIOD_DAYS, LEGACY, NOT_CONNECTED, Meta, MetaError, local_today
 
@@ -91,7 +91,8 @@ def _pass_stamp(previous: str | None) -> str:
 
 def run(store: Store, meta: Meta, *, days: int, today: date | None = None) -> dict:
     """One pass over every connection and, under each, every ad account linked to a client.
-    Returns {connections, accounts, campaigns_new, insight_rows, errors, linked}; per-account
+    Returns {connections, accounts, campaigns_new, insight_rows, errors, linked, opened}
+    (`opened`: pedidos the campaign alerts opened, `overview.open_by_alerts`); per-account
     errors are collected, not raised. A revoked token (409) ends that connection's part and
     the next connection goes on; a throttle (503) ends the pass. Each connection's
     `last_sync` is written; `meta.last_sync`/`sync_error` sum the pass up for /metrics.
@@ -215,6 +216,10 @@ def _run(store: Store, meta: Meta, *, days: int, today: date | None = None) -> d
         insight_rows=out["insight_rows"],
         errors=len(out["errors"]),
     )
+    try:  # within the pass: "syncing" stays on until its pedidos are there
+        out["opened"] = overview.open_by_alerts(store, meta)
+    except Exception as e:  # noqa: BLE001 - the pass itself went well: say so, log this
+        obs.event("alert_requests_failed", logging.ERROR, error=type(e).__name__)
     return out
 
 
