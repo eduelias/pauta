@@ -208,13 +208,14 @@ function linkField(name, value, placeholder) {
 }
 
 function timeline(r) {
-  const who = (e) => `<b>${esc(e.account_name || (e.kind === "campaign" ? "A Pauta" : ME.auth ? "Alguém" : "Você"))}</b>`;
+  const byAlert = (e) => e.kind === "created" && e.text === "alerta";  // Store.create_request(alert=True)
+  const who = (e) => `<b>${esc(e.account_name || (e.kind === "campaign" || byAlert(e) ? "A Pauta" : ME.auth ? "Alguém" : "Você"))}</b>`;
   return r.events.slice().reverse().map((e) => {
     if (e.kind === "comment") {
       return `<div class="ev comment"><div class="ic">${icon("msg")}</div><div class="body">${who(e)}<span class="when">${esc(ago(e.at))}</span><div class="bubble">${esc(e.text)}</div></div></div>`;
     }
     let what = "", ic = "edit";
-    if (e.kind === "created") { what = "criou o pedido"; ic = "sparkle"; }
+    if (e.kind === "created") { what = byAlert(e) ? "abriu o pedido por um alerta da Visão geral" : "criou o pedido"; ic = "sparkle"; }
     if (e.kind === "status") {
       const [, to] = e.text.split(">");
       what = `mudou o status para <span class="status ${esc(to)}">${esc(STATUS()[to] || to)}</span>`;

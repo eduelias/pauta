@@ -10,6 +10,16 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Added
+
+- Clientes → um cliente: **Resumo do período**, com o seletor de período de Campanhas, os
+  números do cliente na Visão geral (investimento, cliques, resultados, comparação com o
+  período anterior, saldo) e os pedidos concluídos no período, do mais recente ao mais antigo.
+- Configurações → Campanhas: **Abrir pedido quando**. Cada alerta das campanhas (volume
+  caindo, custo subindo, sem entrega, saldo acabando) pode abrir sozinho um pedido do tipo
+  escolhido depois de cada leitura da Meta. Não abre outro do mesmo tipo para o cliente
+  enquanto houver um aberto, nem nos 7 dias seguintes. Vem desligado.
+
 ## [1.18.0] - 2026-11-24
 
 ### Changed

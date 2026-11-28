@@ -26,7 +26,7 @@ from ..db import (
     period_results,
     valid_date,
 )
-from ..meta import NOT_CONNECTED, MetaError, local_today
+from ..meta import NOT_CONNECTED, MetaError
 from ..report import LINK_DAYS, period_label, public_report, valid_metrics
 from . import DEFAULT_PERIOD_DAYS, ID, MAX_PERIOD_DAYS, SENT, TOKEN, Reply, _stale
 
@@ -38,10 +38,7 @@ def install(route, store, auth, drive, meta):
     # ---- campaign tracking (decision 8): per campaign, tracked ones only, by day --------
 
     def _today(self) -> date:
-        """The team's today: the first linked ad account's day (its time zone), else the
-        default zone's. Never the server's own date (du7 runs on CET, Brazil is behind)."""
-        tz = next((a["timezone_name"] for a in store.meta_accounts() if a["client"]), "")
-        return local_today(tz)
+        return date.fromisoformat(overview.team_day(store))
 
     def _period(self) -> tuple[str, str, str]:
         """`since` and `until` from the query (Ads Manager's default when absent: the
@@ -188,68 +185,11 @@ def install(route, store, auth, drive, meta):
         on Meta only when none is kept, or it is over a day old). Why a client has no fresh
         numbers is spelled out to admins only."""
         since, until, today = _period(self)
-        last, before = overview.flag_windows(today)
-        windows = {
-            "period": (since, until),
-            "previous": overview.previous(since, until),
-            "last": last,
-            "before": before,
-        }
-        clients = store.campaign_overview(windows, overview.trend_window(today), today)
-        for c in clients:
-            c["sums"] = {name: overview.sums(rows) for name, rows in c.pop("rows").items()}
-        live = _live_accounts(self)
-        revoked = {  # a connection out of use: every account under it
-            c["business_id"]: c["error"] or c["state"]
-            for c in store.connections()
-            if c["state"] != "ok"
-        }
-        # per ad account, in the flags' last window: what it spent ("Não acompanhar"
-        # campaigns draw on the same balance) and whether a campaign is live on it
-        spent: dict[str, int] = {}
-        running: set[str] = set()
-        for c in store.campaign_rows(*last, CAMPAIGN_STATES):
-            for k in c["campaigns"]:
-                spent[k["account_id"]] = spent.get(k["account_id"], 0) + k["spend_cents"]
-                if k["state"] == "active":
-                    running.add(k["account_id"])
-        accounts: dict[int, list[dict]] = {}
-        problems: dict[int, str] = {}
-        for a in store.meta_accounts():
-            if not a["client"]:
-                continue
-            cid = a["client"]["id"]
-            left = ((live.get(a["id"]) or {}).get("balance") or {}).get("remaining_cents")
-            accounts.setdefault(cid, []).append(
-                {
-                    "remaining_cents": left,
-                    "spend_cents": spent.get(a["id"], 0),
-                    "active": a["id"] in running,
-                }
-            )
-            # else the account's own trouble in the last pass, never its neighbours' (kept
-            # in memory: empty from a restart until the first pass ends, a minute later)
-            why = revoked.get(a["business_id"]) or meta.unsynced.get(a["id"])
-            if not meta.connected:
-                why = NOT_CONNECTED
-            if why:
-                problems[cid] = (
-                    f"{overview.NO_DATA}: {why}" if viewer["is_admin"] else overview.NO_DATA
-                )
-        rows = overview.rows(
-            clients,
-            today,
-            windows["previous"][0],
-            {cid: overview.balance(mine) for cid, mine in accounts.items()},
-            problems,
-            store.seen_on(today),
-            store.reviews_used(),
-            store.campaign_settings(),
-        )
+        rows = overview.build(store, meta, since, until, today, viewer["is_admin"])
         return {
             "since": since,
             "until": until,
-            "previous": list(windows["previous"]),
+            "previous": list(overview.previous(since, until)),
             "today_included": until >= today,
             "last_sync": meta.last_sync,
             "sync_error": meta.sync_error,

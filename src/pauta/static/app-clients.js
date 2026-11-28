@@ -191,6 +191,7 @@ async function viewClient(_q, id) {
       <div>
         <section class="panel"><div class="panel-head"><h2>Em aberto</h2><span class="muted small">${open.length}</span></div>
           ${open.length ? `<div class="rcards">${open.map((r) => rcard(r, { client: false })).join("")}</div>` : `<div class="empty">Nenhum pedido em aberto.</div>`}</section>
+        <section class="panel"><div class="panel-head"><h2>Resumo do período</h2></div><div id="cresumo"></div></section>
         ${past.length ? `<section class="panel"><div class="panel-head"><h2>Histórico</h2><span class="muted small">${past.length}</span></div>
           <div class="rcards">${past.map((r) => rcard(r, { client: false })).join("")}</div></section>` : ""}
         <section class="panel"><div class="panel-head"><h2>Cadastro</h2><span class="muted small">Salva sozinho</span></div>
@@ -232,6 +233,27 @@ async function viewClient(_q, id) {
   $("#del")?.addEventListener("click", () => deleteClient(c));
   bindCopy(app);
   loadClientMeta(c);
+  clientSummary(c, readPeriod(new URLSearchParams())).catch((e) => toast(e.message, true));
+}
+
+// Resumo do período: what was done for the client and what came of it, for a renewal talk.
+// The numbers are the client's Visão geral row (the same rules and the same period picker);
+// the pedidos are the ones finished in the period, newest first.
+async function clientSummary(c, st) {
+  const [since, until] = periodDates(st.p, st);
+  const doc = metaVisible() ? await api("GET", `/api/campaigns/overview?since=${since}&until=${until}`) : null;
+  const box = $("#cresumo");
+  if (!box) return;  // the person left the client's page meanwhile
+  const row = doc?.clients.find((x) => x.id === c.id);
+  const done = c.requests.filter((r) => r.status === "done" && r.done_on >= since && r.done_on <= until)
+    .sort((a, b) => b.done_on.localeCompare(a.done_on) || b.id - a.id);
+  box.innerHTML = `${periodPicker(st)}
+    ${row ? `<div class="orows">${overviewRow(row, doc)}</div>` : ""}
+    <h3 class="small muted">Concluído no período</h3>
+    ${done.length ? `<ul class="cdone">${done.map((r) => `<li><a href="#/pedido/${r.id}"><span class="muted">${esc(shortDay(r.done_on))}</span>${r.kind ? `<span class="tag">${esc(r.kind)}</span>` : ""}<span class="grow">${esc(r.what)}</span></a></li>`).join("")}</ul>`
+      : `<p class="muted small">Nenhum pedido concluído no período.</p>`}`;
+  savePeriod(st);
+  bindPeriod(st, () => clientSummary(c, st));
 }
 
 // Deleting a client with requests takes them (and their history) along, so the name has to
