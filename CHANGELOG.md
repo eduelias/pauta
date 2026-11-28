@@ -10,6 +10,8 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-11-28
+
 ### Added
 
 - Clientes → um cliente: **Resumo do período**, com o seletor de período de Campanhas, os
@@ -947,5 +949,6 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/eduelias/pauta/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/eduelias/pauta/releases/tag/v1.18.0
