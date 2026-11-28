@@ -43,6 +43,18 @@ come along, so their headings below have no links.
   saiu ou por que falhou. O que a API do Instagram não permite continua manual: link ou
   enquete no Story e música da biblioteca do Instagram no Reel.
 
+## [1.19.0] - 2026-11-28
+
+### Added
+
+- Clientes → um cliente: **Resumo do período**, com o seletor de período de Campanhas, os
+  números do cliente na Visão geral (investimento, cliques, resultados, comparação com o
+  período anterior, saldo) e os pedidos concluídos no período, do mais recente ao mais antigo.
+- Configurações → Campanhas: **Abrir pedido quando**. Cada alerta das campanhas (volume
+  caindo, custo subindo, sem entrega, saldo acabando) pode abrir sozinho um pedido do tipo
+  escolhido depois de cada leitura da Meta. Não abre outro do mesmo tipo para o cliente
+  enquanto houver um aberto, nem nos 7 dias seguintes. Vem desligado.
+
 ## [1.18.0] - 2026-11-24
 
 ### Changed
@@ -970,5 +982,6 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/eduelias/pauta/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/eduelias/pauta/releases/tag/v1.18.0

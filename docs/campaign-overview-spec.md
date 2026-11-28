@@ -211,3 +211,25 @@ the client and the same **Avisar do saldo** draft. It links to this screen.
 - **No card when nobody is flagged**, and none where Meta is off (the Painel doesn't ask).
 - **The Painel doesn't wait for it.** The read starts with the Painel's own and the card is
   put in when it answers; a failed or late answer leaves the Painel as it was.
+
+### Alerts that open pedidos, and the client's Resumo (added 2026-11-28)
+
+The campaign runner asked for two things to take the salesperson out of operations: rules
+that open a task by themselves, and one place on the client to see what was done and what
+came of it. Design brief: `docs/designs/2026-11-28_campaign-automation_brief.md`.
+
+- **Abrir pedido quando** (Configurações → Campanhas): each campaign alert (`volume`, `cost`,
+  `stopped`, `balance`; `db.AUTO_FLAGS`) maps to a pedido kind, or to nothing, the default.
+  At the end of every sync pass (`sync._run`, so the hourly one and Atualizar agora)
+  `overview.open_by_alerts` builds the rows exactly as this screen does (`overview.build`,
+  shared with the route) and opens one pedido per mapped kind and client: "A fazer",
+  "Média", nobody assigned, the alert's sentence as "o que fazer", the usual push. Its
+  `created` event says `alerta`, and the timeline names the Pauta as its author.
+- **No repeats.** Not while that client has a pedido of that kind open, nor within 7 days of
+  one being created (`Store.recent_kinds`): the alerts look back 7 days, so a fix takes that
+  long to show. No new table: the pedidos themselves are the record.
+- **Not mapped: "sem dados novos da Meta" and "sem análise"**: the first is Pauta's own
+  connection, the second the team's habit of looking; neither is work on a campaign.
+- **Resumo do período** (the client's page): the period picker of Campanhas, the client's
+  row from this screen as tiles (without Visto), and the pedidos finished in the period,
+  newest first. Nothing new on the server: it reads `GET /api/campaigns/overview`.

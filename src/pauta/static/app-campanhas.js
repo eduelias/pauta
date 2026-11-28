@@ -264,6 +264,8 @@ const sinceTag = (k) => k.state === "active" && k.started
 // Configurações → Campanhas (admins, with Meta on): Visão geral's alert thresholds and the
 // request kinds that put a campaign on air. `cfg` is BOOT.campaigns, `kinds` the team's Tipos
 // de pedido; a kind saved earlier and since renamed stays listed so it can be unticked.
+// the campaign alerts that can open a pedido (db.AUTO_FLAGS), as the panel names them
+const OPEN_ON = { volume: "volume caindo", cost: "custo subindo", stopped: "sem entrega", balance: "saldo acabando" };
 function campaignSettingsPanel(cfg, kinds) {
   const num = (key, label, hint, min, max) => `<div class="field"><label>${label}</label><input class="input" data-camp="${key}" type="number" min="${min}" max="${max}" value="${cfg[key]}"><span class="hint">${hint}</span></div>`;
   const all = [...new Set([...kinds, ...cfg.tracking_kinds])];
@@ -279,13 +281,21 @@ function campaignSettingsPanel(cfg, kinds) {
       <div class="field wide"><label>Pedidos que colocam uma campanha no ar</label>
         <div class="row-gap" id="campkinds">${all.map((k) => `<label class="toggle small"><input type="checkbox" data-campkind="${esc(k)}" ${cfg.tracking_kinds.includes(k) ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>
         <span class="hint">Ao concluir um pedido destes tipos, a Pauta pergunta qual campanha ele criou e liga os dois.</span></div>
+      ${Object.entries(OPEN_ON).map(([key, label]) => {
+        const on = cfg.open_on?.[key] || "";
+        return `<div class="field"><label>Abrir pedido quando: ${label}</label><select class="input" data-openon="${key}"><option value="">Não abrir</option>${[...new Set([...kinds, ...(on ? [on] : [])])].map((k) => `<option${k === on ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></div>`;
+      }).join("")}
+      <p class="muted small wide">Depois de cada leitura da Meta (de hora em hora), um alerta escolhido abre um pedido para o cliente, sem responsável. Não abre outro do mesmo tipo para o mesmo cliente enquanto houver um aberto, nem nos 7 dias seguintes.</p>
     </div>
     <p class="muted small mt">Os alertas comparam os últimos 7 dias com os 7 anteriores, sem contar hoje. Valem para todo o time.</p>
     <div class="mt"><button class="btn" id="savecamp">${icon("check")}Salvar campanhas</button></div></section>`;
 }
 async function saveCampaignSettings() {
   const ticked = [...document.querySelectorAll("[data-campkind]")].filter((el) => el.checked);
-  const body = { tracking_kinds: ticked.map((el) => el.dataset.campkind) };
+  const body = {
+    tracking_kinds: ticked.map((el) => el.dataset.campkind),
+    open_on: Object.fromEntries([...document.querySelectorAll("[data-openon]")].filter((el) => el.value).map((el) => [el.dataset.openon, el.value])),
+  };
   for (const el of document.querySelectorAll("[data-camp]")) body[el.dataset.camp] = el.value;
   try {
     await api("PATCH", "/api/campaigns/settings", body);

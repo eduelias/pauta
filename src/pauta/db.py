@@ -248,7 +248,11 @@ CAMPAIGN_DEFAULTS = {
     "low_balance_days": 3,
     "unseen_days": 2,
     "tracking_kinds": ["Criar campanha", "Reativar campanha"],
+    "open_on": {},  # campaign alert -> the kind of pedido it opens after a sync (none)
 }
+# the alerts that can open a pedido: the ones about the campaigns ("no_data" is Pauta's own
+# connection to Meta, "unseen" the team's habit of looking)
+AUTO_FLAGS = ("volume", "cost", "stopped", "balance")
 MAX_TRACKING_KINDS = 20
 # the ways an Ads Manager link carries a campaign id
 CAMPAIGN_URL_ID = (
@@ -510,6 +514,21 @@ def _kinds(v, _db):
     return out
 
 
+def _open_on(v, _db):
+    """Configurações → Campanhas, "Abrir pedido quando": {alert: request kind}; a blank
+    kind leaves the alert out."""
+    if not isinstance(v, dict) or not all(k in AUTO_FLAGS for k in v):
+        raise Invalid("escolha os alertas que abrem pedido entre os das campanhas")
+    out = {}
+    for key, kind in v.items():
+        name = kind.strip() if isinstance(kind, str) else None
+        if name is None or len(name) > MAX_OPTION:
+            raise Invalid("tipo de pedido inválido")
+        if name:
+            out[key] = name
+    return out
+
+
 CAMPAIGN_FIELDS = {
     "rise_pct": _int_range(5, 500, "a alta de custo"),
     "drop_pct": _int_range(5, 100, "a queda de volume"),
@@ -519,6 +538,7 @@ CAMPAIGN_FIELDS = {
     "low_balance_days": _int_range(0, 60, "os dias de saldo"),
     "unseen_days": _int_range(0, 60, "os dias sem análise"),
     "tracking_kinds": _kinds,
+    "open_on": _open_on,
 }
 
 FINANCE_FIELDS = {
@@ -2066,7 +2086,9 @@ class Store:
                 "files": [dict(f) for f in files],
             }
 
-    def create_request(self, data: dict, by: int | None) -> dict:
+    def create_request(self, data: dict, by: int | None, alert: bool = False) -> dict:
+        """A new pedido; `alert` marks one a campaign alert opened (its `created` event
+        says "alerta", and the timeline names the Pauta as its author)."""
         with self.db() as db:
             vals = clean(REQUEST_FIELDS, data, db, partial=False)
             if not vals.get("what"):
@@ -2082,10 +2104,22 @@ class Store:
                 f"INSERT INTO request({cols}) VALUES ({marks})", tuple(vals.values())
             ).lastrowid
             db.execute(
-                "INSERT INTO event(request, account, kind) VALUES (?,?,'created')", (rid, by)
+                "INSERT INTO event(request, account, kind, text) VALUES (?,?,'created',?)",
+                (rid, by, "alerta" if alert else ""),
             )
         self.on_news(by)
         return self.request(rid)
+
+    def recent_kinds(self, since: str) -> set[tuple[int, str]]:
+        """(client, kind) of every pedido still open or created on or after `since` (a
+        date): what a campaign alert must not open again."""
+        with self.db() as db:
+            rows = db.execute(
+                "SELECT DISTINCT client, kind FROM request WHERE kind != '' "
+                f"AND (status IN {OPEN_STATUSES} OR created >= ?)",
+                (since,),
+            ).fetchall()
+        return {(r["client"], r["kind"]) for r in rows}
 
     def update_request(self, rid: int, data: dict, by: int | None) -> dict:
         with self.db() as db:

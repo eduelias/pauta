@@ -872,6 +872,19 @@ aside .kv { grid-template-columns: 88px 1fr; }
   .period-dates { width: 100%; }
 }
 
+/* the client's Resumo do período: its Visão geral row as tiles, whatever the width, and the
+   pedidos finished in the period as one line each */
+#cresumo .orow { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px 14px; padding: 12px 0; border-bottom: 0; }
+#cresumo .orow .oname { grid-column: 1 / -1; }
+#cresumo .orow .oname > a, #cresumo .orow .om-seen { display: none; }
+#cresumo .orow .om { text-align: left; }
+#cresumo .orow .om .kl { display: block; font-size: 11px; font-weight: 650; color: var(--muted); }
+#cresumo h3 { margin: 14px 0 6px; }
+.cdone { list-style: none; margin: 0; padding: 0; }
+.cdone a { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); color: var(--ink); }
+.cdone a:hover { color: var(--accent); }
+.cdone .muted { min-width: 52px; font-size: 12.5px; }
+
 /* ---- relatório: the client's dashboard, one screen to print (decision 8) ------------------ */
 /* fixed colours whatever the phone's theme: every client gets the same card, and the
    buttons above it stay readable on the light background */

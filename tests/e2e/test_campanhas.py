@@ -1283,3 +1283,115 @@ def test_markup_in_a_client_or_campaign_name_is_shown_as_text(synced):
     page.goto(f"{base}/#/cliente/{clinic['id']}")  # the Meta card arrives after the page
     expect(page.locator("#clientmeta .kcard").first).to_contain_text(markup)
     expect(page.locator(".pwn, [pwn]")).to_have_count(0)
+
+
+def test_client_page_sums_up_a_period(synced):
+    """The client's page answers "what did we do for this client and what came of it" for
+    a period: the Visão geral row of that client (spend, clicks, results, the change against
+    the period before, balance) and the pedidos finished in the period, newest first. The
+    period is the Campanhas picker's, and changing it redraws both."""
+    base, store, laptop, clinic, bakery = synced
+    page = laptop.page
+    t = today()
+    recent, older = t - timedelta(days=4), t - timedelta(days=20)
+    for day, kind, what in (
+        (recent, "Novos criativos", "Trocar os criativos da limpeza de pele"),
+        (older, "Ajustar verba", "Subir a verba do botox"),
+        (t - timedelta(days=60), "Outro", "Pedido de dois meses atrás"),
+    ):
+        store.create_request(
+            {
+                "client": clinic["id"],
+                "kind": kind,
+                "what": what,
+                "status": "done",
+                "done_on": day.isoformat(),
+            },
+            None,
+        )
+    store.create_request({"client": clinic["id"], "what": "Ainda em aberto"}, None)
+    store.create_request(
+        {
+            "client": bakery["id"],
+            "what": "Da padaria",
+            "status": "done",
+            "done_on": recent.isoformat(),
+        },
+        None,
+    )
+
+    page.goto(f"{base}/#/cliente/{clinic['id']}")
+    box = page.locator("#cresumo")
+    expect(box.locator("#period .seg button.on")).to_have_text("Últimos 30 dias")
+    expect(box.locator("#pdates")).to_have_text(
+        label(t - timedelta(days=30), t - timedelta(days=1))
+    )
+    month = (t - timedelta(days=30)).isoformat(), (t - timedelta(days=1)).isoformat()
+    doc = page.evaluate(
+        f"fetch('/api/campaigns/overview?since={month[0]}&until={month[1]}').then((r) => r.json())"
+    )
+    mine = next(c for c in doc["clients"] if c["id"] == clinic["id"])
+    expect(box.locator(".orow[data-client]")).to_have_count(1)
+    expect(box.locator(".om-spend b")).to_contain_text(brl(mine["period"]["spend_cents"]))
+    expect(box.locator(".om-balance b")).to_contain_text("3.765,44")
+    done = box.locator(".cdone li")
+    expect(done).to_have_count(2)
+    expect(done.nth(0)).to_contain_text(short(recent))
+    expect(done.nth(0)).to_contain_text("Novos criativos")
+    expect(done.nth(0)).to_contain_text("Trocar os criativos da limpeza de pele")
+    expect(done.nth(0).locator("a")).to_have_attribute("href", re.compile(r"^#/pedido/\d+$"))
+    expect(done.nth(1)).to_contain_text("Subir a verba do botox")
+    expect(box).not_to_contain_text("Ainda em aberto")
+    expect(box).not_to_contain_text("Da padaria")
+
+    # a shorter period: the older pedido drops out and the row follows
+    box.locator("#period .seg button", has_text="Últimos 7 dias").click()
+    expect(box.locator("#period .seg button.on")).to_have_text("Últimos 7 dias")
+    expect(done).to_have_count(1)
+    week = page.evaluate(
+        f"fetch('/api/campaigns/overview?since={(t - timedelta(days=7)).isoformat()}"
+        f"&until={(t - timedelta(days=1)).isoformat()}').then((r) => r.json())"
+    )
+    mine = next(c for c in week["clients"] if c["id"] == clinic["id"])
+    expect(box.locator(".om-spend b")).to_contain_text(brl(mine["period"]["spend_cents"]))
+    expect(page).to_have_url(re.compile(rf"#/cliente/{clinic['id']}$"))
+
+    # a client with no tracked campaign still lists what was done, with no row
+    page.goto(f"{base}/#/cliente/{bakery['id']}")
+    expect(page.locator("#cresumo .cdone li")).to_have_count(1)
+
+
+def test_configuracoes_campanhas_maps_alerts_to_pedidos_and_the_timeline_names_the_pauta(synced):
+    """Configurações → Campanhas, "Abrir pedido quando": each campaign alert picks a pedido
+    kind or "Não abrir"; saved for the team. A pedido an alert opened shows the Pauta as its
+    author."""
+    base, store, laptop, clinic, bakery = synced
+    page = laptop.page
+    page.goto(f"{base}/#/configuracoes")
+    panel = page.locator("#campsettings")
+    volume = panel.locator("[data-openon=volume]")
+    expect(volume).to_have_value("")
+    expect(volume.locator("option").first).to_have_text("Não abrir")
+    expect(panel.locator("[data-openon]")).to_have_count(4)
+    volume.select_option("Novos criativos")
+    panel.locator("[data-openon=balance]").select_option("Ajustar verba")
+    panel.get_by_role("button", name="Salvar campanhas").click()
+    expect(page.locator("#toast")).to_have_text("Campanhas salvo")
+    assert store.campaign_settings()["open_on"] == {
+        "volume": "Novos criativos",
+        "balance": "Ajustar verba",
+    }
+    page.reload()
+    expect(panel.locator("[data-openon=balance]")).to_have_value("Ajustar verba")
+    panel.locator("[data-openon=balance]").select_option("")
+    panel.get_by_role("button", name="Salvar campanhas").click()
+    expect(page.locator("#toast")).to_have_text("Campanhas salvo")
+    assert store.campaign_settings()["open_on"] == {"volume": "Novos criativos"}
+
+    r = store.create_request(
+        {"client": clinic["id"], "kind": "Novos criativos", "what": "resultados caíram 40%"},
+        None,
+        alert=True,
+    )
+    page.goto(f"{base}/#/pedido/{r['id']}")
+    expect(page.locator(".ev").first).to_contain_text("A Pauta abriu o pedido por um alerta")
