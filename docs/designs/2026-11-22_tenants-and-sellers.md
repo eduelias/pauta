@@ -1,7 +1,7 @@
 # Tenants and sellers: who sees what in Pauta, enforced by the database
 
 *   **Author:** Eduardo Elias Saleh
-*   **Status:** Proposed (drafted and reconciled with its brief on 2026-11-22; stage 0, the trial, was run the same day; decisions 12 to 15 were added on 2026-11-23, and the earlier multi-tenant spec was folded in the same day; not reviewed, nothing built)
+*   **Status:** Proposed (drafted and reconciled with its brief on 2026-11-22; stage 0, the trial, was run the same day; decisions 12 to 15 were added on 2026-11-23, and the earlier multi-tenant spec was folded in the same day; Publicações was added on 2026-11-30, when it joined `main`; not reviewed, nothing built)
 *   **Date:** 2026-11-22
 
 Context this draft starts from, and how the day's decisions went:
@@ -114,7 +114,7 @@ no seller. The **owner** is Du7's owner, who operates Pauta.
 | E-mail from Pauta to a seller's client (the weekly numbers, the balance warning) | Asked for by the seller programme's owner. It is a feature of its own: `pauta.cc` cannot send mail today, the message would have to go out in the seller's name, and each recipient needs a way to opt out. The seller's WhatsApp drafts of goal 2 cover the need until then |
 | Money between the team and a seller: what a seller owes, a seller's own Financeiro view | What the team charges a seller is not settled (open question 3). Until it is, sellers do not see Financeiro at all |
 | Signing up without an invite, for a seller or an agency | Invites only, and tenants are created by the owner from the command line |
-| Publicações | The module is a beta on its own branch and is not in `main` |
+| Publicações' own product questions: who may compose, approve or publish a post | Publicações joined `main` on 2026-11-30 (PR #6, schema 18), switched off wherever its Meta app is not configured. Its tables, files, routes and the publisher are in this design's layout, grants and stages. What a seller may do there is open question 21 |
 | The owner's masked support view, "assume a role", capabilities per route and integration scopes | Set aside on 2026-11-20 in `docs/access-and-operator-spec.md`; not needed for either wall. Until they exist the owner enters a customer's tenant only as a member with an end date (Part B) |
 | A switcher between a person's tenants | Nobody is in two tenants yet. A person in two opens the other address and taps their passkey once more |
 
@@ -171,6 +171,12 @@ no seller. The **owner** is Du7's owner, who operates Pauta.
     agency name. Default: the tenant's own host. To confirm before the tenants stage.
 20. **Acceptance's second tenant.** Default: `pauta demo` makes two tenants with one
     person in both, which the two-tenant tests and the owner's own checks need.
+21. **What a seller may do in Publicações** (added 2026-11-30). The plan's default: a
+    seller sees their own clients' posts and how each ended, and does nothing else there.
+    Composing a draft, scheduling and publishing stay with staff, because posts go out
+    through the team's Meta app and the portfolio the team connected. A seller who drafts
+    posts would need insert on `post` and the upload route; one who publishes, `publish`
+    as well. To ask the seller programme's owner, with question 7.
 
 ## Critical User Journeys (CUJs)
 
@@ -269,7 +275,7 @@ trial.
  |-- schema "t1"                 today's team; host app.pauta.cc
  |     client, request, event, file, campaign, insight, review, meta_account,
  |     report_link, assignment, option, setting, billing, payment, push_sub,
- |     usage, meta_connection, meta_log, meta
+ |     usage, meta_connection, meta_log, meta, post, ig_account, ig_connection
  |     views account, passkey            this tenant's people, read from control
  |
  |-- schema "t2"                 the next agency; host norte.pauta.cc
@@ -282,9 +288,11 @@ trial.
                    rights on one tenant's schema only; pauta_app may switch to them
 ```
 
-Of today's 21 tables, three move to `control` (`account`, `passkey`, `invite`) and 18
-are created in each tenant's schema, with `assignment` as the nineteenth. Each tenant's
-schema also has two views named `account` and `passkey` (decision 13, Part B).
+Of today's 24 tables, three move to `control` (`account`, `passkey`, `invite`) and 21
+are created in each tenant's schema, with `assignment` as the twenty-second. Each tenant's
+schema also has two views named `account` and `passkey` (decision 13, Part B). Three of
+the 24 are Publicações' (`post`, `ig_account`, `ig_connection`), on `main` since
+2026-11-30; the trial and the run of 2026-11-24 had the other 21.
 
 ### A request, end to end
 
@@ -373,6 +381,11 @@ The trial tried 33 of `Store`'s 82 methods. On 2026-11-24 the whole unit and API
 ran on Postgres (point 8 of "What the trial showed"), so the table above is the complete
 list for `db.py`, `auth.py` and `usage.py` as of release 1.18.0.
 
+**Publicações has not run on Postgres.** It joined `main` after that run. Its SQL is in
+`publishing.py` (21 transactions through `store.db()`, one `lastrowid`) and one statement
+in `routes/publishing.py`; it goes through the same adapter, and its own tests are what
+find what else Postgres refuses there.
+
 What this choice costs is under "What this plan leaves weak": the repository keeps SQL
 in SQLite's spelling while it runs on Postgres.
 
@@ -390,8 +403,11 @@ which can mount late after a power cut. Acceptance and dev are databases in it t
 come from 1Password and reach the Pi as a file only the service user can read.
 
 **Files beside the database.** The Meta secret, the OneDrive token, the push signing
-key and the thumbnail cache sit next to `pauta.db` today. They move to one folder per
-tenant in the state directory; the push signing key stays shared.
+key, the thumbnail cache and Publicações' three (`pauta.db.ig-secret`, the publishing
+app's secret; `pauta.db.ig-tokens`, one token per connected portfolio; the folder
+`pauta.db.media/`, the posts' pictures and videos) sit next to `pauta.db` today. They move
+to one folder per tenant in the state directory. The push signing key and the two apps'
+secrets stay shared by the environment.
 
 **Tests.** The 58 test files (about 17,000 lines) give every test its own SQLite file
 today. With Postgres each test worker gets its own database with `control` and one
@@ -468,7 +484,9 @@ apps and notification subscriptions are tied to that address. A few names are re
     registered in the app, and no wildcards. The callback stays on `app.pauta.cc`. The
     one-time `state` it already keeps for the admin who clicked also remembers the
     tenant; the callback finishes there and sends the browser back to the tenant's own
-    address.
+    address. Publicações' login (`/api/instagram/callback`, its own Meta app) works the
+    same way: one fixed return address per environment, a `state` that remembers the
+    tenant.
 
 **Creating a tenant** is one command, `pauta tenant add <name>`, run by the owner. In one
 transaction it creates the schema, its two roles, the tables, grants and policies, the
@@ -494,10 +512,12 @@ kept; the brief lists what of that spec was replaced.
 | Authorship | The 13 columns that record who did something (`request.created_by`, `event.account`, `payment.recorded_by` and the rest) reference `control.account`. A person's rows keep their author after the membership ends |
 
 **What is per tenant in the running service.** A tenant has its own `Meta` client, its
-own OneDrive client, its own sync lock and its own thumbnail cache, found by the
-request's tenant. Their token files are in the tenant's state folder. Shared by every
-tenant of an environment: the session key, the Meta app and its secret, the OneDrive app
-registration, the rate limiter, the log.
+own OneDrive client, its own `Instagram` client and media folder, its own sync lock and
+its own thumbnail cache, found by the request's tenant. Their token files are in the
+tenant's state folder. Shared by every tenant of an environment: the session key, the
+Meta app and its secret, the publishing app and its secret, the OneDrive app
+registration, the rate limiter, the log. Publicações' publisher thread, like the sync,
+runs as system and takes the tenants in turn.
 
 *   **One Meta app for every tenant.** A throttle or a review problem on it is every
     tenant's at once. Decision 8 accepted that.
@@ -547,6 +567,9 @@ application uses them today. The seller role:
 | `setting` | All but the `finance` row | Nothing |
 | `meta` | The reload mark only, not the sync error text | Nothing |
 | `usage` | Nothing | Insert |
+| `post` | Posts of an assigned client | Nothing (open question 21) |
+| `ig_account` | Accounts given to an assigned client; columns `ig_id`, `username`, `client` | Nothing |
+| `ig_connection` | None: a policy that admits no row, so the list screen reads it without an error | Nothing |
 | `billing`, `payment`, `meta_connection`, `meta_log` | Not granted | Not granted |
 | The `account` view | Staff and the seller's own row | Nothing |
 | The `passkey` view | The seller's own passkeys | Nothing |
@@ -603,13 +626,25 @@ raises the `NotFound` it raises today (404). A refused write raises Postgres's
     database. The campaign handlers already build their answers by walking rows from
     `Store` and looking Meta's numbers up by ad account id, so the filter carries over.
     The rule for new code: look up in a list from Meta, never walk one.
+*   **Publicações' files are on disk, not in rows.** `GET /api/posts/media/{token}` serves
+    a post's picture or video by its token without reading `post`, and
+    `POST /api/posts/media` writes the file before any row exists. The first looks the
+    token up in `post` under the caller's role before it serves the file, for staff and
+    sellers alike, so a seller gets only the files of posts they can see. The second
+    refuses a seller while open question 21 says sellers do not compose.
 
 **What a seller gets from the routes.** No route is marked for sellers. An `admin` route
 refuses a seller because a seller is never an admin. Of the 40 `member` routes, a seller
 gets their own account (10 routes), their own clients, requests, files, campaigns and
 report links (20), the start-up data and the people list (2), and the news for a
 notification (1). The other seven refuse: "Visto hoje" (2), a campaign's tracking
-state (1) and Financeiro (4).
+state (1) and Financeiro (4). These counts were taken at release 1.17.0, before
+Publicações joined `main` with 13 routes (7 member, 4 admin, 2 open). Of its 7 member
+routes a seller gets the list (`GET /api/publishing`, filtered by the policies above) and
+a post's file (1 each); with open question 21's default the other five refuse: the
+upload, creating, editing, deleting and publishing a post. The two open routes, Meta's
+return and the address Instagram fetches a file from, run as system for the host's
+tenant.
 
 **What staff get.**
 
@@ -621,7 +656,7 @@ state (1) and Financeiro (4).
 | A seller's name on client cards and rows, on request cards, and on Visão geral rows; a filter by seller and a "Meus" filter on Clientes, Pedidos, Quadro and Campanhas | `static/` |
 | "Convidar parceiro" beside the member invite; the people list shows who is a seller | Configurações → Time |
 
-That is 73 routes, up from 71. One page and one bundle serve staff and sellers. The menu
+That is 86 routes, up from 84 on `main` with Publicações (71 at release 1.17.0). One page and one bundle serve staff and sellers. The menu
 and the staff-only controls are hidden when `ME.is_seller`; the server refuses those
 actions whatever the page shows.
 
@@ -642,7 +677,7 @@ actions whatever the page shows.
 *   **Meta's return address is per channel.** The one-time `state` of a Meta sign-in
     lives in the memory of the service that started it. A tenant on next must return to
     the next service, so Meta's app lists two return addresses, `app.pauta.cc` and
-    `next.pauta.cc`.
+    `next.pauta.cc`. The publishing app needs the same two.
 *   **The `control` schema is used by both versions at once.** A change there must work
     with the old code and the new code together: add first, remove only after both
     channels are past it.
@@ -660,12 +695,14 @@ Sellers and tenants both stand on release 1 and neither needs the other. Their o
 open question 10.
 
 **Before the first outside tenant,** four things outside the code are needed besides
-the tenants release. An outside tenant is an agency none of whose people are in today's
-team. Each has its own lead time and can start now:
+the tenants release, and a fifth if that tenant is to use Publicações. An outside
+tenant is an agency none of whose people are in today's team. Each has its own lead
+time and can start now:
 
 | What | Why |
 |---|---|
 | Meta App Review | The production Meta app is in development mode, where only people with a role on the app can connect. An outside agency connecting its portfolio needs the reviewed permission: days to weeks (decision 8) |
+| A production publishing app, with App Review | For Publicações only. The one publishing app is acceptance's, "Pauta Publicações (acc)", returning to `acc.pauta.cc`; its review was submitted on 2026-11-22 (`docs/app-review.md`). Production needs its own app or a second return address, and Advanced Access before an outside portfolio can connect |
 | OneDrive work accounts | Pauta signs in through Microsoft's personal-accounts address. A work or school Microsoft 365 account cannot connect today |
 | The legal texts | Terms of use, a privacy policy and a data-processing agreement in Portuguese, reviewed by someone who knows the LGPD (decision 5; open question 9) |
 | Where production runs | Decision 5 says production leaves du7 first; open question 12 |
@@ -1051,9 +1088,10 @@ not" in this document.
 | `src/pauta/meta.py`, `src/pauta/onedrive.py` | Modify | The secret and token files are found through `paths.py`. Background reads declare the system scope and the tenant |
 | `src/pauta/push.py` | Modify | The signing key file is found through `paths.py`; the fan-out declares the system scope and the tenant |
 | `src/pauta/sync.py` | Modify | The hourly pass and "Atualizar agora" declare the system scope and the tenant |
+| `src/pauta/instagram.py`, `src/pauta/publishing.py`, `src/pauta/routes/publishing.py` | Modify | The secret, the token file and the media folder are found through `paths.py`; the publisher thread and the open file route declare the system scope and the tenant; the one `lastrowid` becomes `RETURNING id`, and whatever else the Publicações tests find is fixed in place |
 | `src/pauta/usage.py` | Modify | Its 6 statements run through the adapter, fixed where the tests show a need; the report takes a tenant |
 | `src/pauta/obs.py` | Modify | Request log lines carry the tenant's id beside the route pattern |
-| `src/pauta/importer.py` | Create | `pauta import-sqlite <file>`: creates `control` and tenant 1 with host `app.pauta.cc`, copies every table keeping ids, turns each account into a staff membership, sets the identity counters, moves the files beside the database into tenant 1's folder, and compares the row count and a checksum of every table. It refuses a database that is not empty. Before copying it looks for two clients whose names are one name under the `nocase` collation and stops with both names |
+| `src/pauta/importer.py` | Create | `pauta import-sqlite <file>`: creates `control` and tenant 1 with host `app.pauta.cc`, copies every table keeping ids, turns each account into a staff membership, sets the identity counters, moves the files beside the database (Publicações' media folder among them) into tenant 1's folder, and compares the row count and a checksum of every table. It refuses a database that is not empty. Before copying it looks for two clients whose names are one name under the `nocase` collation and stops with both names |
 | `src/pauta/cli.py` | Modify | New commands `import-sqlite` and `migrate`. `backup` uses `pg_dump`. `serve` reads the database address and the passfile from the environment. `demo`, `users`, `invite`, `usage`, `reload`, `meta` and `onedrive` take `--tenant`, which may be left out while there is one |
 | `tests/pg.py` | Create | One database per test worker, built from `schema.py` with `control` and tenant 1, emptied between tests |
 | `tests/conftest.py`, `tests/appserver.py`, `tests/e2e/conftest.py` | Modify | The `store` fixture and the test servers use `tests/pg.py`; tenant 1's host is the test server's own |
@@ -1081,18 +1119,20 @@ in the pull request;
 `dev.pauta.cc` has run on it for a week; the import of a copy of production matches; the
 owner has installed the new `pauta-deploy` and the container on du7.
 
-**Size (set on 2026-11-24 from stage 0).** About 9 to 11 working days, then a week on a
-test copy before production. The SQL is the small part; the run of 2026-11-24 found all
-of it. The rest has not been tried:
+**Size (set on 2026-11-24 from stage 0; Publicações added 2026-11-30).** About 9.5 to
+11.5 working days, then a week on a test copy before production. The SQL is the small
+part; the run of 2026-11-24 found all of it except Publicações'. The rest has not been
+tried:
 
 | Part | Days | Why that much |
 |---|---|---|
-| The SQL fixes, the adapter and the stand-ins, `schema.py` with today's 21 tables in Postgres's spelling and the two migration lists | 1.5 | Done once in the spike (58 lines in `src/`, a 270-line harness); now as code with its own tests |
+| The SQL fixes, the adapter and the stand-ins, `schema.py` with today's 24 tables in Postgres's spelling and the two migration lists | 1.5 | Done once in the spike (58 lines in `src/`, a 270-line harness); now as code with its own tests |
 | `scope.py`, roles and grants, `auth.py` on `control` as `pauta_system`, the host lookup and memberships in `server.py` | 2.5 | Untried with the app's own server and threads; `auth.py` and `server.py` need the owner's review and `/security-review` |
 | `paths.py`: the Meta secret, OneDrive and push files and the thumbnail cache in a tenant folder | 1 | Four modules find these from the database file today |
 | `pauta import-sqlite` with counts, checksums and the `nocase` pair check | 1 | The trial's copy was exact in 0.3 s; production's copy is untried |
 | Tests: `tests/pg.py`, the fixtures, the 22 tests that go or change, 12 `lastrowid`s, browser tests on Postgres, a Postgres service in CI, `make db` | 1.5 | The browser tests have not run on Postgres |
 | Deploy: the container, provisioning, the units, the cut-over in `pauta-deploy`, `pg_dump` backups, `deploy/README.md`, installing on du7 and timing on the Pi | 2 | All owner-reviewed; du7 has never run Postgres |
+| Publicações: its SQL and tests on Postgres, its three files in `paths.py`, the publisher thread's scope | 0.5 | Joined `main` after the run of 2026-11-24; 21 transactions, one `lastrowid`, a background thread |
 
 Two things outside these days decide the calendar. The week on a test copy runs on
 `dev.pauta.cc` (owner, 2026-11-24), because acceptance holds the Publicações beta until
@@ -1113,20 +1153,23 @@ owner's OK to copy real data off du7.
 | `src/pauta/routes/team.py` | Modify | The people list shows each person's role; `POST /api/members/{id}/assignments/move`, admin |
 | `src/pauta/routes/account.py` | Modify | `POST /api/invite` takes `seller`; `boot` answers `me.is_seller` |
 | `src/pauta/routes/campaigns.py` | Modify | A seller gets the neutral line for `sync_error` |
+| `src/pauta/routes/publishing.py` | Modify | A post's file is served only after its token is found in `post` under the caller's role; the upload refuses a seller (open question 21) |
 | `src/pauta/cli.py` | Modify | `pauta invite --seller` |
 | `src/pauta/static/app.js`, `app-router.js` | Modify | `ME.is_seller`; the menu without Financeiro and Configurações for a seller |
 | `src/pauta/static/app-clients.js`, `app-requests.js`, `app-campanhas.js` | Modify | The seller's name on cards and rows; the filters by seller and "Meus"; the editor of a client's sellers and responsible people; staff-only controls hidden for a seller |
 | `src/pauta/static/app-team.js` | Modify | "Convidar parceiro"; the role in the people list; "Mover clientes para…" |
+| `src/pauta/static/app-publicacoes.js` | Modify | For a seller: the list of their clients' posts, without the portfolio block, "Nova publicação" or a post's actions |
 | `src/pauta/static/style.css` | Modify | The seller label, in light and dark |
 | `tests/api/test_boundaries.py` | Create | Goal 11, the seller half: every route as seller A with B's and the house's ids; the table of how to fill each route pattern |
 | `tests/unit/test_grants.py` | Modify | The seller role's tables, columns and rows match Part C's table; every view but `account` and `passkey` has `security_invoker` |
 | `tests/api/test_sellers_api.py` | Create | CUJs 1 to 4 through the API: the invite, the first client, a request and its comments, the refused status change, the report link |
 | `tests/unit/test_push.py`, `tests/api/test_push_api.py` | Modify | A change to A's request wakes no device of B |
 | `tests/e2e/test_seller.py` | Create | CUJ 1 and CUJ 5 in the browser: a seller's menu and first client; a campaign manager's "Meus" filter |
+| `tests/api/test_publishing_api.py` | Modify | As seller A: the list holds A's clients' posts and accounts only and no connection; B's and the house's post files answer 404; the upload, create, edit, delete and publish routes refuse |
 | `CHANGELOG.md`, `README.md`, `CLAUDE.md` **(owner)** | Modify | Sellers, the assignment table, who may change it |
 
-**Decide before this stage:** open questions 2, 3, 4, 7 and 11 (the name in the
-interface, money, the WhatsApp buttons, what a seller may edit, comments).
+**Decide before this stage:** open questions 2, 3, 4, 7, 11 and 21 (the name in the
+interface, money, the WhatsApp buttons, what a seller may edit, comments, Publicações).
 
 **Done when:** the boundary test passes with no route missing from its table, and
 `/security-review` has been run on the change.
@@ -1135,12 +1178,12 @@ interface, money, the WhatsApp buttons, what a seller may edit, comments).
 
 | File | | What changes and why |
 |---|---|---|
-| `src/pauta/tenants.py` | Create | Creating a tenant in one transaction: schema, roles, tables, grants, policies, its row and host, its state folder. One `Meta`, one OneDrive client and one thumbnail cache per tenant, found by the request's tenant, so that the route modules keep using `meta` and `drive` as they do today |
+| `src/pauta/tenants.py` | Create | Creating a tenant in one transaction: schema, roles, tables, grants, policies, its row and host, its state folder. One `Meta`, one OneDrive client, one `Instagram` client with its media folder and one thumbnail cache per tenant, found by the request's tenant, so that the route modules keep using `meta`, `drive` and `ig` as they do today |
 | `src/pauta/cli.py` | Modify | `pauta tenant add`, `list`, `host`, `suspend`, `resume`, `export`, `delete` and `pauta member add`, as in Part B's table; `--tenant` becomes required where there is more than one; `pauta demo` makes two tenants with one person in both; `pauta backup` writes one dump per schema |
 | `src/pauta/server.py` | Modify | An unknown host is "not found"; the origin check accepts the request's own host when it is a tenant's; reserved names |
 | `src/pauta/auth.py` **(owner)** | Modify | An invite belongs to a tenant, carries its role and creates a membership there. A membership past its `expires` date, or disabled, counts as absent. Disabling a member writes the membership, never the account. A new-passkey link made by an admin is refused for a person with a membership in another tenant |
-| `src/pauta/routes/campaigns.py`, `src/pauta/meta.py` | Modify | The one-time `state` of a Meta sign-in remembers the tenant; the callback on the fixed address finishes and sends the browser to the tenant's host |
-| `src/pauta/sync.py`, `src/pauta/push.py`, `src/pauta/usage.py` | Modify | Loop over tenants; a tenant's failure does not stop the others |
+| `src/pauta/routes/campaigns.py`, `src/pauta/meta.py`, `src/pauta/routes/publishing.py`, `src/pauta/instagram.py` | Modify | The one-time `state` of a Meta sign-in, for ads and for publishing, remembers the tenant; the callback on the fixed address finishes and sends the browser to the tenant's host |
+| `src/pauta/sync.py`, `src/pauta/push.py`, `src/pauta/usage.py`, `src/pauta/publishing.py` | Modify | Loop over tenants; a tenant's failure does not stop the others |
 | `src/pauta/obs.py` | Modify | `/metrics` counts per tenant, by id |
 | `deploy/Caddyfile.pauta` **(owner)** | Modify | `*.pauta.cc` with a certificate by DNS challenge |
 | `deploy/README.md` **(owner)** | Modify | Adding a tenant, the wildcard record and certificate, dumping and dropping one tenant |
@@ -1152,8 +1195,8 @@ interface, money, the WhatsApp buttons, what a seller may edit, comments).
 
 **Decide before this stage:** open questions 12, 14, 19 and 20 (where production runs;
 the first tenant's name; where a report link lives; acceptance's second tenant). The DNS
-record `*.pauta.cc` is added in the `dns-zone` repository, not here. The four things
-outside the code that a first outside tenant needs are under "The releases".
+record `*.pauta.cc` is added in the `dns-zone` repository, not here. The things outside
+the code that a first outside tenant needs are under "The releases".
 
 **Done when:** a second tenant exists on acceptance, both halves of the boundary test
 pass, and `/security-review` has been run on the change.
@@ -1188,6 +1231,17 @@ moving the demo tenant between them needs no data copy.
     **(owner)**.
 *   **On a test copy:** each stage runs there before production; stage 1 for a week on
     `dev.pauta.cc`, the later stages on acceptance.
+*   **Sellers with Publicações, together (planned 2026-11-30).** On the Mac first: the
+    `make db` container, a throwaway branch that merges the sellers branch with `main`,
+    demo data with an admin, a staff member, seller A with two clients, seller B with
+    one and a house client, an Instagram account and posts on each, B's and the house's
+    text carrying the boundary test's canary, and `tests/fakeinstagram.py` in place of
+    Instagram. Then on `dev.pauta.cc`, after stage 1's own week there: the same branch,
+    Publicações configured with the acceptance publishing app (dev's return address
+    added to it) and a test Instagram account, never `@pautacc`, whose posts are
+    scheduled from acceptance. The walk-through is CUJs 1 to 5 and open question 21's
+    answer: seller A sees only their own clients' posts and files, cannot connect a
+    portfolio, and a change to B's work wakes no device of A.
 *   **By hand, once per stage:** the stage's "done when".
 
 --------------------------------------------------------------------------------
