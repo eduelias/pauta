@@ -312,7 +312,7 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
 @media (max-width: 1100px) { .dash { grid-template-columns: 1fr; } }
 /* Saldo acabando: a line per client; on the phone two (the client and what is left, the alert and the draft) */
 .lowbal { margin-bottom: 20px; }
-.lowbal .panel-head > span { margin-right: auto; }
+.lowbal .panel-head > span:last-of-type { margin-right: auto; }
 .lowrow { display: flex; align-items: center; gap: 6px 16px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
 .lowrow:last-child { border-bottom: 0; padding-bottom: 0; }
 .lowname { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); }
@@ -478,7 +478,7 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
 .ctable td.c-segment { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 /* a narrower screen drops the two columns that say least */
 @media (max-width: 1179px) {
-  .ctable .c-total, .ctable .c-since { display: none; }
+  .ctable .c-total, .ctable .c-since, .ctable .c-manager { display: none; }
 }
 /* and between that and the phone the name needs the room: tighter columns, and the mark
    alone for a missing WhatsApp (its title says the rest) */

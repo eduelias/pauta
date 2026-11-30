@@ -378,14 +378,18 @@ function clientMessages(c, doc) {
 // The Painel's card "Saldo acabando": the clients Visão geral flags for their balance (at
 // zero, or lasting less than the team's days in Configurações → Campanhas), the ones with
 // the least time first, each with the draft that warns the client. From the same overview
-// document, so the card and the row never disagree. Nobody flagged: no card.
+// document, so the card and the row never disagree. Nobody flagged: no card. Only the
+// clients of the gestor picked on Clientes or Visão geral, saying so.
 function lowBalanceCard(doc) {
-  const low = doc.clients.filter(balanceFlag).sort((a, b) => (a.balance.remaining_cents > 0) - (b.balance.remaining_cents > 0)
+  const theirs = gestorFilter(doc.clients);
+  const pick = theirs.length < doc.clients.length ? gestorPick() : "";
+  const whose = pick === "me" ? "só os seus" : pick === "none" ? "só sem gestor" : pick ? `só de ${gestorName(Number(pick))}` : "";
+  const low = theirs.filter(balanceFlag).sort((a, b) => (a.balance.remaining_cents > 0) - (b.balance.remaining_cents > 0)
     || (a.balance.days_left ?? 0) - (b.balance.days_left ?? 0)
     || a.balance.remaining_cents - b.balance.remaining_cents || a.name.localeCompare(b.name, "pt-BR"));
   if (!low.length) return "";
   return `<section class="panel lowbal" id="lowbalance">
-    <div class="panel-head"><h2>Saldo acabando</h2><span class="muted small" title="${low.length === 1 ? "1 cliente" : `${low.length} clientes`}">${low.length}</span><a class="btn ghost small" href="#/campanhas/geral">Ver visão geral</a></div>
+    <div class="panel-head"><h2>Saldo acabando</h2><span class="muted small" title="${low.length === 1 ? "1 cliente" : `${low.length} clientes`}">${low.length}</span>${whose ? `<span class="muted small">${esc(whose)}</span>` : ""}<a class="btn ghost small" href="#/campanhas/geral">Ver visão geral</a></div>
     ${low.map((c) => `<div class="lowrow" data-client="${c.id}">
       <a class="lowname" href="#/cliente/${c.id}">${avatar(c.name)}<b>${esc(c.name)}</b></a>
       <b class="lowleft">${esc(centsMoney(c.balance.remaining_cents, c.currency))}</b>
@@ -456,13 +460,14 @@ async function viewOverview(query) {
     <p class="synced"><span class="muted small" id="syncline">${syncLine(doc.last_sync)}</span><span class="muted small">Os alertas comparam os últimos 7 dias com os 7 anteriores, sem contar hoje.</span></p>
     <div class="otools">
       <label class="toggle small"><input type="checkbox" id="onlyflagged" ${ovState.flagged ? "checked" : ""}>só com alerta</label>
+      ${gestorSelect(doc.clients, "ovgestor")}
       ${segments.length > 1 ? `<label class="pick">Segmento<select class="input" id="ovsegment"><option value="">Todos</option>${segments.map((s) => `<option${s === ovState.segment ? " selected" : ""}>${esc(s)}</option>`).join("")}</select></label>` : ""}
       <label class="pick">Tendência<select class="input" id="ovtrend">${Object.entries(TRENDS).map(([k, [label]]) => `<option value="${k}"${k === ovState.trend ? " selected" : ""}>${label}</option>`).join("")}</select></label>
     </div>
     <section class="panel" id="overview"></section>
   </div>`;
   const draw = () => {
-    const shown = doc.clients.filter((c) => (!ovState.flagged || c.flags.length) && (!ovState.segment || c.segment === ovState.segment));
+    const shown = gestorFilter(doc.clients).filter((c) => (!ovState.flagged || c.flags.length) && (!ovState.segment || c.segment === ovState.segment));
     $("#overview").innerHTML = shown.length ? `<div class="orows">${head}${shown.map((c) => overviewRow(c, doc)).join("")}</div>`
       : `<div class="empty"><span class="big">${n ? "✅" : "📣"}</span>${n ? "Nenhum cliente com alerta neste filtro." : "Nenhum cliente com campanha acompanhada ainda."}</div>`;
   };
@@ -472,6 +477,7 @@ async function viewOverview(query) {
   $("#overview").addEventListener("click", (e) => { const a = e.target.closest("a[data-act]"); if (a) track("client_message", { kind: a.dataset.act }); });
   $("#onlyflagged").addEventListener("change", (e) => { ovState.flagged = e.target.checked; draw(); });
   $("#ovsegment")?.addEventListener("change", (e) => { ovState.segment = e.target.value; draw(); });
+  bindGestor("ovgestor", draw);
   $("#ovtrend").addEventListener("change", (e) => { ovState.trend = e.target.value; draw(); });
 }
 

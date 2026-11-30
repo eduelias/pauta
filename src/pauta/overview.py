@@ -236,6 +236,7 @@ def rows(
                 "segment": c["segment"],
                 "contact": c["contact"],
                 "whatsapp": c["whatsapp"],
+                "manager": c.get("manager"),
                 "currency": c["currency"],
                 "campaigns": c["campaigns"],
                 "active": c["active"],

@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import finance, meta, obs
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 19
 
 # Raise this in a release whose server no longer works with the page an earlier release
 # loaded: every open tab then reloads itself instead of only offering to. It is half of the
@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS client (
     ads_page TEXT NOT NULL DEFAULT '',
     since TEXT, state TEXT NOT NULL DEFAULT 'Ativo', notes TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now')),
-    updated TEXT NOT NULL DEFAULT (datetime('now'))
+    updated TEXT NOT NULL DEFAULT (datetime('now')),
+    manager INTEGER REFERENCES account(id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS client_name ON client(name COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS request (
@@ -455,6 +456,7 @@ CLIENT_FIELDS = {
     "state": _choice(CLIENT_STATES),
     "notes": _long(4000),
     "billed": _bool,
+    "manager": _account,
 }
 
 
@@ -691,6 +693,10 @@ class Store:
                 db.execute("ALTER TABLE client ADD COLUMN billed INTEGER NOT NULL DEFAULT 1")
             for row in db.execute("SELECT id FROM client WHERE state='Ativo' AND billed"):
                 self._open_cycle(db, row[0], None)
+            # v19: the client's gestor, who runs its campaigns (a filter, not access: everyone
+            # still sees every client). 17 and 18 are the publishing beta's numbers
+            if "manager" not in cols:
+                db.execute("ALTER TABLE client ADD COLUMN manager INTEGER REFERENCES account(id)")
             # v8: meta_account (decision 8, phase 2) is a new table: SCHEMA creates it
             # v9: campaign, review and insight (campaign tracking) are new tables too
             # v10: one Meta connection per portfolio (meta_connection, meta_log are new
@@ -1354,8 +1360,8 @@ class Store:
         lo, hi = min(s for s, _ in spans), max(u for _, u in spans)
         with self.db() as db:
             campaigns = db.execute(
-                "SELECT k.client, c.name, c.segment, c.contact, c.whatsapp, k.meta_id, k.state, "
-                "k.started, a.currency FROM campaign k JOIN client c ON c.id=k.client "
+                "SELECT k.client, c.name, c.segment, c.contact, c.whatsapp, c.manager, k.meta_id, "
+                "k.state, k.started, a.currency FROM campaign k JOIN client c ON c.id=k.client "
                 "LEFT JOIN meta_account a ON a.account_id=k.account_id "
                 f"WHERE k.state IN ({marks}) ORDER BY c.name COLLATE NOCASE, c.id, k.id",
                 TRACKED_STATES,
@@ -1394,6 +1400,7 @@ class Store:
                         "segment": k["segment"],
                         "contact": k["contact"],
                         "whatsapp": k["whatsapp"],
+                        "manager": k["manager"],
                         "currency": k["currency"],
                         "campaigns": 0,
                         "active": 0,
@@ -2035,6 +2042,14 @@ class Store:
             vals.setdefault("priority", "Média")
             if vals["status"] == "done" and not vals.get("done_on"):
                 vals["done_on"] = team_today().isoformat()
+            if not vals.get("assignee"):  # to the client's gestor, unless they left the team
+                row = db.execute(
+                    "SELECT a.id FROM client c JOIN account a ON a.id=c.manager "
+                    "AND NOT a.disabled WHERE c.id=?",
+                    (vals.get("client"),),
+                ).fetchone()
+                if row:
+                    vals["assignee"] = row[0]
             vals["created_by"] = by
             cols = ", ".join(vals)
             marks = ", ".join("?" for _ in vals)

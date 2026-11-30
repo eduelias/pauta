@@ -15,6 +15,7 @@ const CLIENT_SORTS = {
   total: ["Pedidos", -1, (c) => c.total_requests, ["Menos primeiro", "Mais primeiro"]],
   last: ["Último pedido", -1, (c) => c.last_request || "", ["Mais antigo primeiro", "Mais recente primeiro"]],
   since: ["Cliente desde", 1, (c) => c.since || "", ["Mais antigo primeiro", "Mais novo primeiro"]],
+  manager: ["Gestor", 1, (c) => (c.manager ? gestorName(c.manager) : ""), ["A → Z", "Z → A"]],
 };
 // "Ótica" next to "Oficina", "Cliente 2" before "Cliente 10"
 const ptCompare = (a, b) => a.localeCompare(b, "pt-BR", { sensitivity: "base", numeric: true });
@@ -42,6 +43,41 @@ function clientPrefs() {
   return { view: saved.view === "list" ? "list" : "cards", sort, dir: [1, -1].includes(saved.dir) ? saved.dir : CLIENT_SORTS[sort][1] };
 }
 
+// ---------- gestor ---------------------------------------------------------------------------
+// A client's gestor (Cadastro) is who on the team runs its campaigns. It filters, it doesn't
+// hide: everyone still opens and works every client. Clientes, Campanhas → Visão geral and
+// the Painel's "Saldo acabando" show the gestor each person picked, kept in this browser:
+// "" all, "me" their own, "none" the ones nobody runs, or a teammate's account id.
+const gestorName = (id) => firstName(BOOT.members.find((m) => m.id === id)?.name || "ex-membro");
+function gestorPick() {
+  try { return localStorage.getItem("pauta.gestor") || ""; } catch { return ""; }
+}
+// the pick narrows only a list that has gestores at all; an old pick nobody fits any more
+// (a teammate who left, a "me" with no client) falls back to all
+function gestorFilter(list) {
+  const pick = gestorPick();
+  const want = pick === "me" ? ME.account : pick === "none" ? null : Number(pick);
+  const shown = pick && list.some((c) => c.manager) ? list.filter((c) => (c.manager ?? null) === want) : list;
+  return pick && pick !== "none" && !shown.length ? list : shown;
+}
+// "Gestor" over a list: nothing when no client in it has one
+function gestorSelect(list, id = "gestor") {
+  const ids = [...new Set(list.map((c) => c.manager).filter(Boolean))];
+  if (!ids.length) return "";
+  const pick = gestorPick();
+  const opts = [["", "Todos"], ...(ME.account && ids.includes(ME.account) ? [["me", "Os meus"]] : []),
+    ...ids.filter((i) => i !== ME.account).map((i) => [String(i), gestorName(i)]).sort((a, b) => a[1].localeCompare(b[1], "pt-BR")),
+    ...(list.some((c) => !c.manager) ? [["none", "Sem gestor"]] : [])];
+  return `<label class="pick">Gestor<select class="input" id="${id}">${opts.map(([v, t]) => `<option value="${v}"${v === pick ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+}
+function bindGestor(id, redraw) {
+  $(`#${id}`)?.addEventListener("change", (e) => {
+    try { localStorage.setItem("pauta.gestor", e.target.value); } catch { /* private mode: not remembered */ }
+    track("filter", { what: "gestor" });
+    redraw();
+  });
+}
+
 const NOWA = () => `<span class="nowa" title="Sem WhatsApp cadastrado: o relatório não abre a conversa">${icon("wa")}sem WhatsApp</span>`;
 
 function clientCards(list) {
@@ -67,6 +103,7 @@ function clientTable(list, pref) {
     total: (c) => c.total_requests || '<span class="faint">0</span>',
     last: (c) => c.last_request ? esc(ago(c.last_request)) : none,
     since: (c) => c.since ? esc(fmtDate(c.since, { month: "short", year: "numeric" })) : none,
+    manager: (c) => c.manager ? esc(gestorName(c.manager)) : none,
   };
   const head = ([k, [label]]) => {
     const on = k === pref.sort;
@@ -89,13 +126,15 @@ async function viewClients(query) {
       <div class="actions"><a class="btn primary" href="#/cliente/novo">${icon("plus")}Novo cliente</a></div></div>
     <div class="toolbar"><div class="search">${icon("search")}<input class="input" id="q" placeholder="Buscar cliente…" value="${esc(q)}"></div>
       <div class="seg" id="states">${["", ...states].map((s) => `<button type="button" data-v="${esc(s)}" class="${s === st ? "on" : ""}">${esc(s || "Todos")} <span class="n">${count(s)}</span></button>`).join("")}</div>
-      <div class="ctools"><label class="pick">Ordenar por<select class="input" id="sort">${Object.entries(CLIENT_SORTS).map(([k, [label]]) => `<option value="${k}">${label}</option>`).join("")}</select></label>
+      <div class="ctools">${gestorSelect(clients)}<label class="pick">Ordenar por<select class="input" id="sort">${Object.entries(CLIENT_SORTS).map(([k, [label]]) => `<option value="${k}">${label}</option>`).join("")}</select></label>
         <button type="button" class="btn" id="dir" title="Inverter a ordem"></button>
         <div class="seg views" id="view" role="group" aria-label="Como mostrar os clientes">${[["cards", "grid", "Cartões"], ["list", "list", "Lista"]].map(([v, i, t]) => `<button type="button" data-v="${v}" aria-label="${t}" title="${t}">${icon(i)}</button>`).join("")}</div></div></div>
     <div id="grid"></div></div>`;
   const draw = () => {
     const n = q.trim().toLowerCase();
-    const list = sortClients(clients.filter((c) => (!st || c.state === st) && (!n || [c.name, c.segment, c.contact, c.instagram].join(" ").toLowerCase().includes(n))), pref.sort, pref.dir);
+    const theirs = gestorFilter(clients);  // the state buttons count the gestor's clients
+    $$("#states button").forEach((x) => { $(".n", x).textContent = theirs.filter((c) => !x.dataset.v || c.state === x.dataset.v).length; });
+    const list = sortClients(theirs.filter((c) => (!st || c.state === st) && (!n || [c.name, c.segment, c.contact, c.instagram].join(" ").toLowerCase().includes(n))), pref.sort, pref.dir);
     $("#sort").value = pref.sort;
     $("#dir").textContent = CLIENT_SORTS[pref.sort][3][pref.dir > 0 ? 0 : 1];
     $$("#view button").forEach((b) => { b.classList.toggle("on", b.dataset.v === pref.view); b.setAttribute("aria-pressed", b.dataset.v === pref.view); });
@@ -121,6 +160,7 @@ async function viewClients(query) {
   });
   $("#sort").addEventListener("change", (e) => choose(() => { pref.sort = e.target.value; pref.dir = CLIENT_SORTS[pref.sort][1]; }, "sort"));
   $("#dir").addEventListener("click", () => order(pref.sort));
+  bindGestor("gestor", draw);
   $("#view").addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (b && b.dataset.v !== pref.view) choose(() => { pref.view = b.dataset.v; }, "view");
@@ -140,6 +180,7 @@ function clientForm(c = {}) {
     <div class="field wide"><label>Nome</label><input class="input" name="name" data-f="name" required value="${esc(c.name || "")}" placeholder="Ex.: Clínica Bem Estar"></div>
     <div class="field wide wa"><label>${icon("wa")}WhatsApp do cliente</label><input class="input" name="whatsapp" data-f="whatsapp" inputmode="tel" value="${esc(c.whatsapp || "")}" placeholder="(DDD) 9XXXX-XXXX"><span class="hint">para abrir a conversa do relatório daqui</span></div>
     <div class="field"><label>Segmento</label><select class="input" name="segment" data-f="segment">${selectOpts(o.segment, c.segment || "")}</select></div>
+    <div class="field"><label>Gestor</label><select class="input" name="manager" data-f="manager">${memberOpts(c.manager ?? null)}</select><span class="hint">quem cuida das campanhas; todos continuam vendo o cliente</span></div>
     <div class="field"><label>Cliente desde</label><input class="input" type="date" name="since" data-f="since" value="${esc(c.since || "")}"></div>
     <div class="field"><label>Contato no cliente</label><input class="input" name="contact" data-f="contact" value="${esc(c.contact || "")}" placeholder="Nome de quem fala com a gente"></div>
     <div class="field"><label>Instagram / página</label><input class="input" name="instagram" data-f="instagram" value="${esc(c.instagram || "")}" placeholder="@perfil"></div>

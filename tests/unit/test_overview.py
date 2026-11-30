@@ -465,6 +465,7 @@ def test_the_store_reads_every_window_in_one_pass(tracked):
     )
     assert (c["contact"], c["whatsapp"]) == ("Carla Mendes", "(11) 98888-7777")
     assert (b["contact"], b["whatsapp"]) == ("", "")
+    assert c["manager"] is None  # the client's gestor, for the screen's filter
     assert (c["campaigns"], c["active"], c["quiet"], c["last_seen"]) == (2, 1, 0, day(3))
     assert c["first_day"] == day(40) and b["first_day"] is None  # the ignored one's don't count
     assert overview.sums(c["rows"]["last"])["spend_cents"] == 1300

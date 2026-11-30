@@ -312,16 +312,25 @@ def test_clients_as_a_list(admin):
     expect(as_list).to_have_attribute("aria-pressed", "true")
     heads = page.locator("#grid .ctable th")
     expect(heads).to_have_text(
-        ["Nome", "Segmento", "Situação", "Em aberto", "Pedidos", "Último pedido", "Cliente desde"]
+        [
+            "Nome",
+            "Segmento",
+            "Situação",
+            "Em aberto",
+            "Pedidos",
+            "Último pedido",
+            "Cliente desde",
+            "Gestor",
+        ]
     )
     line = lines.filter(has_text=OFICINA)
     expect(line.locator("td:not(.c-name)")).to_have_text(
-        ["Automotivo", "Ativo", "1 em aberto", "3", "ontem", "jun de 2022"]
+        ["Automotivo", "Ativo", "1 em aberto", "3", "ontem", "jun de 2022", "—"]
     )
     expect(line.locator("td.c-open .unit")).to_be_hidden()  # the heading says it here
     expect(line.locator("td.c-name a")).to_have_attribute("href", f"#/cliente/{oficina['id']}")
     bare = lines.filter(has_text=OTICA)  # nothing to show but the name and the state
-    expect(bare.locator("td:not(.c-name)")).to_have_text(["—", "Ativo", "0", "0", "—", "—"])
+    expect(bare.locator("td:not(.c-name)")).to_have_text(["—", "Ativo", "0", "0", "—", "—", "—"])
     expect(bare.locator("td.c-name .nowa")).to_have_text("sem WhatsApp")
     expect(lines.locator(".nowa")).to_have_count(1)
     expect(lines.filter(has_text=ARMAZEM)).to_have_class(re.compile(r"\bclosed\b"))
@@ -329,7 +338,7 @@ def test_clients_as_a_list(admin):
     # a narrower screen: the name is cut short and two columns go before the list is wider
     # than the screen
     page.set_viewport_size({"width": 920, "height": 760})
-    for gone in ("c-total", "c-since"):
+    for gone in ("c-total", "c-since", "c-manager"):
         expect(page.locator(f"#grid th.{gone}")).to_be_hidden()
         expect(line.locator(f"td.{gone}")).to_be_hidden()
     expect(line.locator("td.c-last")).to_be_visible()
@@ -405,7 +414,7 @@ def test_the_list_on_a_phone(live, device):
     expect(line.locator("td.c-open")).to_have_text("2 em aberto")
     expect(line.locator("td.c-open .unit")).to_be_visible()
     expect(line.locator("td.c-last")).to_have_text("há 5 dias")
-    for gone in ("td.c-total", "td.c-since"):
+    for gone in ("td.c-total", "td.c-since", "td.c-manager"):
         expect(line.locator(gone)).to_be_hidden()
     expect(lines.filter(has_text=OTICA).locator("td.c-open")).to_be_hidden()  # nothing open
     page.locator("#sort").select_option(label="Último pedido")
@@ -414,3 +423,41 @@ def test_the_list_on_a_phone(live, device):
     assert not wide, "the clients screen scrolls sideways on a phone"
     line.click()
     expect(page).to_have_url(re.compile(r"#/cliente/\d+$"))
+
+
+def test_each_gestor_sees_their_own_clients(admin):
+    """A client's gestor is picked on its Cadastro. Clientes then offers "Gestor": one's own,
+    a teammate's or the ones nobody runs, kept in this browser; the others are a pick away.
+    A new request for a client goes to its gestor."""
+    base, store, page = admin
+    with store.db() as conn:
+        me = conn.execute("SELECT id FROM account WHERE handle='h'").fetchone()[0]
+        rafael = conn.execute(
+            "INSERT INTO account(name, handle) VALUES ('Rafael Souza', 'r')"
+        ).lastrowid
+    mine = store.save_client({"name": "Loja do Renato"})
+    theirs = store.save_client({"name": "Loja do Rafael", "manager": rafael})
+    store.save_client({"name": "Loja de ninguém"})
+    page.goto(f"{base}/#/cliente/{mine['id']}")
+    page.locator("select[data-f=manager]").select_option(label="Renato Lima")
+    expect(page.locator(".toast")).to_contain_text("Salvo")
+    assert store.client(mine["id"])["manager"] == me
+
+    page.goto(f"{base}/#/clientes")
+    cards, pick = page.locator("#grid .ccard"), page.locator("#gestor")
+    expect(cards).to_have_count(3)
+    expect(pick.locator("option")).to_have_text(["Todos", "Os meus", "Rafael", "Sem gestor"])
+    pick.select_option(label="Os meus")
+    expect(cards).to_have_text([re.compile("Loja do Renato")])
+    expect(page.locator("#states button").first).to_contain_text("1")
+    page.reload()  # kept in this browser
+    expect(cards).to_have_count(1)
+    page.locator("#gestor").select_option(label="Sem gestor")
+    expect(cards).to_have_text([re.compile("Loja de ninguém")])
+    page.locator("#gestor").select_option(label="Todos")
+    expect(cards).to_have_count(3)
+
+    page.goto(f"{base}/#/novo/{theirs['id']}")
+    page.fill("textarea[name=what]", "Nova campanha")
+    page.get_by_role("button", name="Enviar pedido").click()
+    expect(page.locator("select[data-f=assignee]")).to_have_value(str(rafael))
