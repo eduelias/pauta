@@ -1,41 +1,51 @@
-"""pauta serve | invite | move-link | users | backup | demo | onedrive | meta | usage"""
+"""pauta serve | migrate | invite | move-link | users | backup | demo | onedrive | meta | usage
+
+Every command but `migrate` runs as the system scope of one tenant (--tenant, 1 while there
+is one). The database is PAUTA_DB (scope.Database.from_env).
+"""
 
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import sys
 import time
 from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, obs, sync, usage
+from . import __version__, obs, schema, sync, usage
 from .auth import MOVE_LINK_DAYS, Auth
 from .db import Store
 from .instagram import Instagram
 from .meta import Meta, MetaError
 from .onedrive import DriveError, OneDrive
 from .publishing import Posts, Publisher
+from .scope import Database, Scope, acting
 
 
 def db_path() -> Path:
+    """What the files beside the data (tokens, keys, caches) are named after."""
     state = os.environ.get("PAUTA_STATE_DIR")
     return Path(state) / "pauta.db" if state else Path("state") / "pauta.db"
+
+
+def open_store() -> Store:
+    return Store(Database.from_env(), db_path())
 
 
 def cmd_serve(args) -> None:
     from .server import make_handler
 
-    store = Store(db_path())
+    store = open_store()
     auth = Auth(store)
     meta = Meta.from_env(store.path)
     ig = Instagram.from_env(store.path)
     handler = make_handler(store, auth, meta=meta, ig=ig)
     httpd = ThreadingHTTPServer((args.host, args.port), handler)
     mode = f"passkeys on {','.join(auth.rp_ids)}" if auth.enabled else "open (no accounts)"
-    print(f"pauta on http://{args.host}:{args.port} ({mode}), db {store.path}", flush=True)
+    where = f"database {store.database.environment}, files {store.path.parent}"
+    print(f"pauta on http://{args.host}:{args.port} ({mode}), {where}", flush=True)
     obs.setup_logging()
     obs.event("start", version=__version__, auth="passkeys" if auth.enabled else "open")
     if meta.enabled and os.environ.get("PAUTA_META_SYNC") != "off":
@@ -51,8 +61,38 @@ def cmd_serve(args) -> None:
         pass
 
 
+def cmd_migrate(args) -> None:
+    """Bring `control` and every tenant's schema to the newest migration. With --host, also
+    make tenant --tenant if it isn't there yet, with its lists, and give it those addresses:
+    a laptop's first `make run` (production's tenant 1 comes from the SQLite import)."""
+    database = Database.from_env()
+    with database.system() as conn:
+        schema.migrate(conn, app=database.app_login)
+        new = (
+            bool(args.host)
+            and not conn.execute(
+                "SELECT 1 FROM control.tenant WHERE id=%s", (args.tenant,)
+            ).fetchone()
+        )
+        if new:
+            schema.add_tenant(conn, args.tenant, app=database.app_login)
+        for host in args.host:
+            conn.execute(
+                "INSERT INTO control.tenant_host(host, tenant) VALUES (%s, %s) "
+                "ON CONFLICT (host) DO NOTHING",
+                (host.lower(), args.tenant),
+            )
+    if new:
+        with acting(Scope(args.tenant, role="system")):
+            Store(database, db_path()).seed()
+    print(
+        f"database {database.environment} migrated"
+        + (f", tenant {args.tenant} made" if new else "")
+    )
+
+
 def cmd_invite(args) -> None:
-    auth = Auth(Store(db_path()), enabled=True)
+    auth = Auth(open_store(), enabled=True)
     token, expires = auth.create_invite(admin=args.admin, uses=args.uses, days=args.days)
     until = time.strftime("%Y-%m-%d %H:%M", time.localtime(expires))
     who = "admin" if args.admin else "member"
@@ -63,7 +103,7 @@ def cmd_invite(args) -> None:
 def cmd_move_link(args) -> None:
     """A one-time link that gives an existing person a passkey on the home domain (the move
     in decision 4, or a lost phone). Send it to that person only."""
-    store = Store(db_path())
+    store = open_store()
     who = str(args.who)
     found = [
         m for m in store.members() if str(m["id"]) == who or m["name"].casefold() == who.casefold()
@@ -80,7 +120,7 @@ def cmd_move_link(args) -> None:
 
 
 def cmd_users(args) -> None:
-    store = Store(db_path())
+    store = open_store()
     for m in store.members():
         flags = ("admin " if m["is_admin"] else "") + ("disabled" if m["disabled"] else "")
         where = ",".join(m["domains"]) or "-"
@@ -88,35 +128,19 @@ def cmd_users(args) -> None:
 
 
 def cmd_backup(args) -> None:
-    """One online backup into --dir as pauta-<stamp>.db, older ones pruned after --keep-days;
-    --copy-to puts a second copy elsewhere (the NAS), pruned the same way."""
-    name = f"pauta-{time.strftime('%Y%m%d-%H%M%S')}.db"
-    store = Store(db_path())
-    pruned = store.prune_usage(usage.RETENTION_DAYS)  # decision 11: 90 days of usage rows
+    """Prunes the usage log (decision 11: 90 days). The copy itself went with SQLite's backup
+    call; pg_dump, with --dir, --copy-to and --keep-days, comes with stage 1's deploy step
+    (docs/designs/2026-11-22_tenants-and-sellers.md). Until then it says so and fails."""
+    store = open_store()
+    pruned = store.prune_usage(usage.RETENTION_DAYS)
     if pruned:
         print(f"pruned {pruned} usage row(s) older than {usage.RETENTION_DAYS} days")
-    out = store.backup(Path(args.dir) / name)
-    print(out)
-    dirs = [Path(args.dir)]
-    if args.copy_to:
-        try:
-            dest = Path(args.copy_to)
-            dest.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(out, dest / name)
-            dirs.append(dest)
-            print(dest / name)
-        except OSError as e:  # the NAS may be away; the local copy still counts
-            print(f"copy to {args.copy_to} failed: {e}", file=sys.stderr)
-    cutoff = time.time() - args.keep_days * 86400
-    for d in dirs:
-        for old in d.glob("pauta-*.db"):
-            if old.stat().st_mtime < cutoff:
-                old.unlink()
+    sys.exit("pauta backup: not on Postgres yet (pg_dump comes with the deploy step)")
 
 
 def cmd_demo(args) -> None:
     """Fill an empty database with made-up clients and requests, to see the app working."""
-    store = Store(db_path())
+    store = open_store()
     if store.clients() and not args.force:
         sys.exit("the database already has clients; --force to add demo data anyway")
     today = date.today()
@@ -273,13 +297,13 @@ def cmd_demo(args) -> None:
         for n in days:
             store.add_payment(ids[name], {"paid_on": d(n), "amount": 100, "method": "Pix"}, None)
     store.save_client({"state": "Pausado"}, ids["Colégio Horizonte"])
-    print(f"demo data in {store.path}")
+    print(f"demo data in database {store.database.environment}")
 
 
 def cmd_onedrive(args) -> None:
     """status (account, folder, space), connect (the code flow, in the terminal) or
     disconnect. Uses the same token file as the service, next to the database."""
-    drive = OneDrive.from_env(Store(db_path()).path)
+    drive = OneDrive.from_env(open_store().path)
     if not drive.enabled:
         sys.exit("PAUTA_ONEDRIVE_CLIENT_ID is not set; see deploy/README.md")
     try:
@@ -313,10 +337,11 @@ def cmd_onedrive(args) -> None:
 def cmd_usage(args) -> None:
     """The usage report (decision 11) over the last --days; --enable/--disable switch the
     log for this team's file (a team may ask for that)."""
-    store = Store(db_path())
+    store = open_store()
     if args.enable or args.disable:
         store.set_usage_enabled(bool(args.enable))
-        print(f"usage log {'enabled' if args.enable else 'disabled'} in {store.path}")
+        state = "enabled" if args.enable else "disabled"
+        print(f"usage log {state} in database {store.database.environment}")
         return
     print(usage.render(usage.summary(store, days=args.days)))
 
@@ -325,15 +350,16 @@ def cmd_reload(args) -> None:
     """Make every open tab reload itself: at its next change of screen, never in the middle
     of a form. The running server notices within a couple of seconds. Tabs loaded before
     1.15 don't know the mark; they see the "A Pauta foi atualizada" bar after a release."""
-    store = Store(db_path())
+    store = open_store()
     mark = store.force_reload()
-    print(f"reload mark {mark} in {store.path}: open tabs reload at their next screen")
+    where = f"database {store.database.environment}"
+    print(f"reload mark {mark} in {where}: open tabs reload at their next screen")
 
 
 def cmd_meta(args) -> None:
     """sync: one pass of the campaign sync over every connected portfolio (the hourly one by
     default, --days for more); status: the connections, the linked accounts, the last sync."""
-    store = Store(db_path())
+    store = open_store()
     meta = Meta.from_env(store.path)
     if not meta.enabled:
         sys.exit("PAUTA_META_APP_ID/PAUTA_META_CONFIG_ID or the secret file are missing")
@@ -382,11 +408,15 @@ def cmd_meta(args) -> None:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="pauta")
     p.add_argument("--version", action="version", version=f"pauta {__version__}")
+    p.add_argument("--tenant", type=int, default=1, help="the team (1 while there is one)")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="run the web app")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8088)
     s.set_defaults(fn=cmd_serve)
+    s = sub.add_parser("migrate", help="bring the database to this release's layout")
+    s.add_argument("--host", action="append", default=[], help="make the tenant, on this address")
+    s.set_defaults(fn=cmd_migrate)
     s = sub.add_parser("invite", help="make an invite link (the first one makes the admin)")
     s.add_argument("--admin", action="store_true")
     s.add_argument("--uses", type=int, default=1)
@@ -400,7 +430,7 @@ def main(argv: list[str] | None = None) -> None:
     s.set_defaults(fn=cmd_move_link)
     s = sub.add_parser("users", help="list accounts")
     s.set_defaults(fn=cmd_users)
-    s = sub.add_parser("backup", help="online SQLite backup into a directory")
+    s = sub.add_parser("backup", help="a backup into a directory (pg_dump: not yet)")
     s.add_argument("--dir", default="backups")
     s.add_argument("--keep-days", type=int, default=30)
     s.add_argument("--copy-to")
@@ -425,7 +455,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--days", type=int, default=sync.HOURLY_DAYS, help="days back to sync")
     s.set_defaults(fn=cmd_meta)
     args = p.parse_args(argv)
-    args.fn(args)
+    if args.fn is cmd_migrate:
+        return args.fn(args)
+    with acting(Scope(args.tenant, role="system")):
+        args.fn(args)
 
 
 if __name__ == "__main__":

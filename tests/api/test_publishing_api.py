@@ -350,8 +350,9 @@ def a_minute_later(store, pid=None, **also):
     sets = ", ".join(
         ["updated=datetime('now','-61 seconds')", *(f"{k}={v}" for k, v in also.items())]
     )
+    which, args = ("", ()) if pid is None else (" WHERE id=?", (pid,))
     with store.db() as db:
-        db.execute(f"UPDATE post SET {sets} WHERE ? IS NULL OR id=?", (pid, pid))
+        db.execute(f"UPDATE post SET {sets}{which}", args)
 
 
 def a_reel(base, cookie, client, raw=None, **over):

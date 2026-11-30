@@ -6,6 +6,7 @@ from urllib.parse import quote
 import pytest
 from playwright.sync_api import expect
 
+import pg
 from pauta import __version__, cli
 
 pytestmark = pytest.mark.e2e
@@ -31,11 +32,7 @@ def signed_in(live, monkeypatch, device):
     base, auth, store = live
     monkeypatch.setenv("PAUTA_STATE_DIR", str(store.path.parent))
     cli.main(["demo"])
-    with store.db() as conn:
-        aid = conn.execute(
-            "INSERT INTO account(name, handle, is_admin, email) "
-            "VALUES ('Renato Lima', 'h', 1, 'nato@example.com')"
-        ).lastrowid
+    aid = pg.member("Renato Lima", is_admin=1, email="nato@example.com")
     value = auth.make_cookie(aid, secure=False).split(";")[0].split("=", 1)[1]
 
     def open_device(**args):
@@ -127,7 +124,7 @@ def test_markup_in_the_teams_data_is_shown_as_text(signed_in, live):
     attribute, and the text reads back as it was written, on the page and in its fields."""
     base, open_device = signed_in
     store = live[2]
-    with store.db() as conn:
+    with pg.control() as conn:
         conn.execute("UPDATE account SET name = ?", (MARKUP,))
         me = conn.execute("SELECT id FROM account").fetchone()[0]
     text = dict.fromkeys(("name", "contact", "segment", "ad_account", "ads_page", "notes"), MARKUP)

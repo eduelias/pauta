@@ -32,7 +32,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
-from . import obs
+from . import obs, scope
 from .db import STATUSES, Store
 
 # Chrome and Android, Safari and iOS, Firefox, Edge (wns2-xx.notify.windows.com)
@@ -193,7 +193,7 @@ class Push:
         is forgotten."""
         targets = self.store.push_targets(by)
         if targets:
-            threading.Thread(target=self._send_all, args=(targets,), daemon=True).start()
+            scope.thread(self._send_all, targets, name="push").start()
 
     def _send_all(self, targets: list[str]) -> None:
         sent = gone = failed = 0

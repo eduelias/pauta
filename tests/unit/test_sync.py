@@ -10,7 +10,7 @@ from test_meta import connect
 
 from fakemeta import BUSINESS, CONVERSATIONS, EMPTY_ACCOUNT, OTHER_BUSINESS, TODAY, TZ, expected
 from pauta import meta as meta_mod
-from pauta import sync
+from pauta import scope, sync
 from pauta.db import cents_per
 from pauta.meta import NOT_CONNECTED, REVOKED, THROTTLED, MetaError, local_today
 from pauta.sync import BUSY, ORPHAN, UNCLAIMED
@@ -548,9 +548,7 @@ def test_one_pass_at_a_time(team):
     fake.hold()  # the first pass stops inside its first Graph read, holding the lock
     fake.calls.clear()
     results = []
-    first = threading.Thread(
-        target=lambda: results.append(sync.run(store, meta, days=2, today=TODAY))
-    )
+    first = scope.thread(lambda: results.append(sync.run(store, meta, days=2, today=TODAY)))
     first.start()
     assert fake.held.wait(30), "the first pass never reached Meta"
     assert sync.running()

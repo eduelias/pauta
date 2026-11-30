@@ -7,9 +7,17 @@ Concluído. UI is Brazilian Portuguese; code, comments and docs are English.
 
 ## Shape
 
-- Python 3.11+, stdlib HTTP server, SQLite. The only runtime dependency is `webauthn`
+- Python 3.11+, stdlib HTTP server, Postgres through `psycopg` 3 (decision 6), and `webauthn`
   (py_webauthn) for passkeys. Never hand-roll crypto.
-- `src/pauta/db.py`: the schema and the `Store`. A request holds both halves (briefing and
+- `src/pauta/scope.py` and `src/pauta/schema.py`: who a transaction runs as, and the layout
+  (docs/designs/2026-11-22_tenants-and-sellers.md). One schema per tenant (`t1`...) and
+  `control` for accounts, passkeys, invites and memberships. `server.py` sets the scope per
+  request from the host (`control.tenant_host`) and the signed-in member; `auth.py` works on
+  `control` as the system; the CLI acts as one tenant's system; a background thread inherits
+  the scope that started it (`scope.thread`). No scope is a refusal, never "everything".
+  `Store`'s SQL is still written in SQLite's spelling (`?`, `IS ?`, `datetime('now')`); the
+  adapter in `scope.py` carries it (decision 12), so write new SQL the same way.
+- `src/pauta/db.py`: the `Store`. A request holds both halves (briefing and
   execution) on one row; every change writes an `event` (created/status/edited/comment),
   which is the timeline. Field checks live in `CLIENT_FIELDS` / `REQUEST_FIELDS`; links must
   be http(s). Status keys (`todo/doing/waiting/done/cancelled`) are stable, labels are UI.
@@ -79,7 +87,7 @@ make test      # just unit and API tests with coverage (~7 s)
 make e2e       # just the browser tests, parallel (~25 s)
 make acc       # owner only: push this branch and put it on https://acc.pauta.cc (~1-2 min)
 make dev       # the same for https://dev.pauta.cc, the second test copy
-make run       # http://localhost:8088, open mode, data in ./state
+make run       # http://localhost:8088, open mode, database pauta_local (make db's container)
 ```
 
 The loop (what to run when, and the measured timings) is in `CONTRIBUTING.md`, "The loop".

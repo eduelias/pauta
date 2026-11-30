@@ -12,21 +12,20 @@ unfile): that is the timeline on the request page. A request's files live in One
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import re
 import secrets
-import sqlite3
 import time
 import unicodedata
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
-from . import finance, meta, obs
+import psycopg
 
-SCHEMA_VERSION = 18
+from . import finance, meta, obs
+from .scope import Database, NoScope
 
 # Raise this in a release whose server no longer works with the page an earlier release
 # loaded: every open tab then reloads itself instead of only offering to. It is half of the
@@ -36,184 +35,6 @@ RELOAD_EPOCH = 1
 RELOAD_RECHECK_SECONDS = 2.0
 PUSH_DEVICES = 10  # devices with notifications on, per person
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS account (
-    id INTEGER PRIMARY KEY, name TEXT NOT NULL, handle TEXT NOT NULL UNIQUE,
-    email TEXT NOT NULL DEFAULT '', is_admin INTEGER NOT NULL DEFAULT 0,
-    disabled INTEGER NOT NULL DEFAULT 0, session_gen INTEGER NOT NULL DEFAULT 0,
-    created TEXT NOT NULL DEFAULT (datetime('now')), whatsapp TEXT NOT NULL DEFAULT '',
-    start TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS passkey (
-    id TEXT PRIMARY KEY, account INTEGER NOT NULL REFERENCES account(id) ON DELETE CASCADE,
-    public_key BLOB NOT NULL, sign_count INTEGER NOT NULL DEFAULT 0, transports TEXT,
-    created TEXT NOT NULL DEFAULT (datetime('now')), last_used TEXT,
-    rp_id TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS invite (
-    token_hash TEXT PRIMARY KEY, admin INTEGER NOT NULL DEFAULT 0,
-    max_uses INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, expires REAL NOT NULL,
-    created_by INTEGER, created TEXT NOT NULL DEFAULT (datetime('now')),
-    account INTEGER REFERENCES account(id)
-);
-CREATE TABLE IF NOT EXISTS client (
-    id INTEGER PRIMARY KEY, name TEXT NOT NULL, segment TEXT NOT NULL DEFAULT '',
-    contact TEXT NOT NULL DEFAULT '', whatsapp TEXT NOT NULL DEFAULT '',
-    instagram TEXT NOT NULL DEFAULT '', ad_account TEXT NOT NULL DEFAULT '',
-    access TEXT NOT NULL DEFAULT 'Pendente', drive_url TEXT NOT NULL DEFAULT '',
-    ads_page TEXT NOT NULL DEFAULT '',
-    since TEXT, state TEXT NOT NULL DEFAULT 'Ativo', notes TEXT NOT NULL DEFAULT '',
-    created TEXT NOT NULL DEFAULT (datetime('now')),
-    updated TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE UNIQUE INDEX IF NOT EXISTS client_name ON client(name COLLATE NOCASE);
-CREATE TABLE IF NOT EXISTS request (
-    id INTEGER PRIMARY KEY, client INTEGER NOT NULL REFERENCES client(id),
-    kind TEXT NOT NULL DEFAULT '', what TEXT NOT NULL, goal TEXT NOT NULL DEFAULT '',
-    audience TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '', budget REAL,
-    balance TEXT NOT NULL DEFAULT '', creatives_url TEXT NOT NULL DEFAULT '', due TEXT,
-    priority TEXT NOT NULL DEFAULT 'Média', status TEXT NOT NULL DEFAULT 'todo',
-    missing TEXT NOT NULL DEFAULT '', done_on TEXT, campaign_url TEXT NOT NULL DEFAULT '',
-    notes TEXT NOT NULL DEFAULT '', assignee INTEGER REFERENCES account(id),
-    created_by INTEGER REFERENCES account(id),
-    created TEXT NOT NULL DEFAULT (datetime('now')),
-    updated TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS request_client ON request(client);
-CREATE TABLE IF NOT EXISTS event (
-    id INTEGER PRIMARY KEY, request INTEGER NOT NULL REFERENCES request(id) ON DELETE CASCADE,
-    account INTEGER REFERENCES account(id), at TEXT NOT NULL DEFAULT (datetime('now')),
-    kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS event_request ON event(request);
-CREATE TABLE IF NOT EXISTS file (
-    id INTEGER PRIMARY KEY, request INTEGER NOT NULL REFERENCES request(id) ON DELETE CASCADE,
-    item TEXT NOT NULL, folder TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
-    size INTEGER NOT NULL DEFAULT 0, mime TEXT NOT NULL DEFAULT '',
-    account INTEGER REFERENCES account(id),
-    created TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS file_request ON file(request);
-CREATE TABLE IF NOT EXISTS option (
-    list TEXT NOT NULL, value TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (list, value)
-);
-CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS billing (
-    id INTEGER PRIMARY KEY, client INTEGER NOT NULL REFERENCES client(id) ON DELETE CASCADE,
-    cents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'BRL',
-    started TEXT, ended TEXT,
-    created_by INTEGER REFERENCES account(id),
-    created TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS billing_client ON billing(client, ended);
-CREATE TABLE IF NOT EXISTS payment (
-    id INTEGER PRIMARY KEY, client INTEGER NOT NULL REFERENCES client(id) ON DELETE CASCADE,
-    billing INTEGER REFERENCES billing(id) ON DELETE SET NULL,
-    paid_on TEXT NOT NULL, cents INTEGER NOT NULL,
-    method TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
-    recorded_by INTEGER REFERENCES account(id),
-    created TEXT NOT NULL DEFAULT (datetime('now')),
-    voided_by INTEGER REFERENCES account(id), voided_at TEXT
-);
-CREATE INDEX IF NOT EXISTS payment_client ON payment(client, paid_on);
-CREATE TABLE IF NOT EXISTS meta_account (
-    account_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '',
-    currency TEXT NOT NULL DEFAULT 'BRL', status INTEGER NOT NULL DEFAULT 0,
-    client INTEGER REFERENCES client(id) ON DELETE SET NULL, seen TEXT,
-    created TEXT NOT NULL DEFAULT (datetime('now')),
-    business_id TEXT NOT NULL DEFAULT '', timezone_name TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS meta_account_client ON meta_account(client);
-CREATE TABLE IF NOT EXISTS campaign (
-    id INTEGER PRIMARY KEY, client INTEGER REFERENCES client(id) ON DELETE CASCADE,
-    account_id TEXT NOT NULL DEFAULT '', meta_id TEXT UNIQUE,
-    name TEXT NOT NULL DEFAULT '', objective TEXT NOT NULL DEFAULT '',
-    state TEXT NOT NULL DEFAULT 'active', effective_status TEXT NOT NULL DEFAULT '',
-    started TEXT, ended TEXT,
-    request INTEGER UNIQUE REFERENCES request(id) ON DELETE SET NULL,
-    every_days INTEGER, note TEXT NOT NULL DEFAULT '', last_seen TEXT,
-    created_by INTEGER REFERENCES account(id),
-    created TEXT NOT NULL DEFAULT (datetime('now')),
-    updated TEXT NOT NULL DEFAULT (datetime('now')),
-    daily_budget_cents INTEGER, lifetime_budget_cents INTEGER
-);
-CREATE INDEX IF NOT EXISTS campaign_client ON campaign(client);
-CREATE INDEX IF NOT EXISTS campaign_account ON campaign(account_id);
-CREATE TABLE IF NOT EXISTS review (
-    id INTEGER PRIMARY KEY,
-    campaign INTEGER NOT NULL REFERENCES campaign(id) ON DELETE CASCADE,
-    "on" TEXT NOT NULL, account INTEGER REFERENCES account(id),
-    note TEXT NOT NULL DEFAULT '', snapshot TEXT NOT NULL DEFAULT '',
-    created TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS review_campaign ON review(campaign);
-CREATE TABLE IF NOT EXISTS insight (
-    meta_id TEXT NOT NULL, day TEXT NOT NULL,
-    spend_cents INTEGER NOT NULL DEFAULT 0, impressions INTEGER NOT NULL DEFAULT 0,
-    reach INTEGER NOT NULL DEFAULT 0, link_clicks INTEGER NOT NULL DEFAULT 0,
-    actions TEXT NOT NULL DEFAULT '{}', fetched TEXT NOT NULL,
-    results INTEGER, result_indicator TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (meta_id, day)
-);
-CREATE TABLE IF NOT EXISTS meta_connection (
-    business_id TEXT PRIMARY KEY, business_name TEXT NOT NULL DEFAULT '',
-    connected_by INTEGER REFERENCES account(id), connected_at TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'ok', error TEXT NOT NULL DEFAULT '', last_sync TEXT,
-    created TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE IF NOT EXISTS meta_log (
-    id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now')),
-    account INTEGER REFERENCES account(id), kind TEXT NOT NULL,
-    business_id TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '{}'
-);
-CREATE TABLE IF NOT EXISTS usage (
-    id INTEGER PRIMARY KEY, at TEXT NOT NULL, account INTEGER,
-    event TEXT NOT NULL, screen TEXT NOT NULL DEFAULT '',
-    props TEXT NOT NULL DEFAULT '{}', dev TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
-CREATE TABLE IF NOT EXISTS report_link (
-    token TEXT PRIMARY KEY,
-    campaign INTEGER NOT NULL REFERENCES campaign(id) ON DELETE CASCADE,
-    since TEXT NOT NULL, until TEXT NOT NULL, metrics TEXT NOT NULL DEFAULT '[]',
-    reach INTEGER, created TEXT NOT NULL DEFAULT (datetime('now')),
-    created_by INTEGER REFERENCES account(id), expires TEXT NOT NULL, revoked TEXT
-);
-CREATE INDEX IF NOT EXISTS report_link_campaign ON report_link(campaign);
-CREATE TABLE IF NOT EXISTS push_sub (
-    id INTEGER PRIMARY KEY,
-    account INTEGER NOT NULL REFERENCES account(id) ON DELETE CASCADE,
-    endpoint TEXT NOT NULL UNIQUE, seen INTEGER NOT NULL DEFAULT 0,
-    created TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE IF NOT EXISTS post (
-    id INTEGER PRIMARY KEY,
-    client INTEGER NOT NULL REFERENCES client(id) ON DELETE CASCADE,
-    caption TEXT NOT NULL DEFAULT '', alt_text TEXT NOT NULL DEFAULT '',
-    media TEXT NOT NULL, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
-    kind TEXT NOT NULL DEFAULT 'feed', media_type TEXT NOT NULL DEFAULT 'image',
-    ig_id TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'draft', due TEXT,
-    container TEXT NOT NULL DEFAULT '', media_id TEXT NOT NULL DEFAULT '',
-    permalink TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
-    account INTEGER REFERENCES account(id),
-    created TEXT NOT NULL DEFAULT (datetime('now')), updated TEXT, started TEXT,
-    published_at TEXT
-);
-CREATE INDEX IF NOT EXISTS post_due ON post(status, due);
-CREATE TABLE IF NOT EXISTS ig_connection (
-    business_id TEXT PRIMARY KEY, business_name TEXT NOT NULL DEFAULT '',
-    connected_by INTEGER REFERENCES account(id), connected_at TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'ok', error TEXT NOT NULL DEFAULT '', expires TEXT
-);
-CREATE TABLE IF NOT EXISTS ig_account (
-    ig_id TEXT PRIMARY KEY, username TEXT NOT NULL DEFAULT '',
-    business_id TEXT NOT NULL DEFAULT '',
-    client INTEGER REFERENCES client(id) ON DELETE SET NULL
-);
-CREATE INDEX IF NOT EXISTS ig_account_client ON ig_account(client);
-"""
 
 # Fixed choices (the app's logic depends on them). Status keys are stable; labels are UI.
 STATUSES = {
@@ -467,7 +288,7 @@ def _account(v, db):
     aid = _id(v)
     if aid is None:
         raise Invalid("responsável inválido")
-    if not db.execute("SELECT 1 FROM account WHERE id=? AND NOT disabled", (aid,)).fetchone():
+    if not db.execute("SELECT 1 FROM account WHERE id=? AND disabled=0", (aid,)).fetchone():
         raise Invalid("responsável não encontrado")
     return aid
 
@@ -602,7 +423,7 @@ LABELS = {
 }
 
 
-def clean(spec: dict, data: dict, db: sqlite3.Connection, partial: bool) -> dict:
+def clean(spec: dict, data: dict, db, partial: bool) -> dict:
     if not isinstance(data, dict):
         raise Invalid("dados inválidos")
     out = {}
@@ -704,107 +525,32 @@ def gravatar(email: str | None) -> str:
 
 
 class Store:
-    def __init__(self, path: Path):
+    """Every read and write of a tenant's data. Each call runs in one transaction as the scope
+    the caller set (scope.acting): server.py sets it per request, background work its own."""
+
+    def __init__(self, database: Database, path: Path):
+        self.database = database
+        # the files beside the data (tokens, keys, caches) are named after this path
         self.path = Path(path)
         self._reload: tuple[float, str] = (0.0, "")  # (good until, the mark)
         # called with who did it after a new request, a status change or a comment is
         # saved; server.py points it at the notifications (push.py)
         self.on_news = lambda by: None
         self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def db(self):
+        """One transaction as the current scope: commits on success, rolls back on error."""
+        return self.database.transaction()
+
+    def seed(self) -> None:
+        """A new tenant's lists (tipos, objetivos, segmentos), unless it has some already."""
         with self.db() as db:
-            db.executescript(SCHEMA)
-            # v2: optional email per account, only used for the Gravatar picture
-            cols = {r[1] for r in db.execute("PRAGMA table_info(account)")}
-            if "email" not in cols:
-                db.execute("ALTER TABLE account ADD COLUMN email TEXT NOT NULL DEFAULT ''")
-            # v4: bumped to end every session of an account (logout, disable, enable)
-            if "session_gen" not in cols:
-                db.execute("ALTER TABLE account ADD COLUMN session_gen INTEGER NOT NULL DEFAULT 0")
-            # v12: the person's own WhatsApp number (Perfil, decision 10); only they see
-            # it (GET /api/me), never /api/members, the boot data or the export
-            if "whatsapp" not in cols:
-                db.execute("ALTER TABLE account ADD COLUMN whatsapp TEXT NOT NULL DEFAULT ''")
-            # v15: the screen the app opens on for this person (Perfil); '' is the Painel
-            if "start" not in cols:
-                db.execute("ALTER TABLE account ADD COLUMN start TEXT NOT NULL DEFAULT ''")
-            # v7: the domain a passkey belongs to (decision 4's move); '' until it's next used
-            cols = {r[1] for r in db.execute("PRAGMA table_info(passkey)")}
-            if "rp_id" not in cols:
-                db.execute("ALTER TABLE passkey ADD COLUMN rp_id TEXT NOT NULL DEFAULT ''")
-            # v12: a label per passkey ("iPhone", "Mac"), set when it's made, renamed on Perfil
-            if "label" not in cols:
-                db.execute("ALTER TABLE passkey ADD COLUMN label TEXT NOT NULL DEFAULT ''")
-            # v7: an invite with an account is a move link: a passkey for that existing account
-            cols = {r[1] for r in db.execute("PRAGMA table_info(invite)")}
-            if "account" not in cols:
-                db.execute("ALTER TABLE invite ADD COLUMN account INTEGER REFERENCES account(id)")
-            # v3: the client's ads page (free text: usually a Meta Ad Library or page link)
-            cols = {r[1] for r in db.execute("PRAGMA table_info(client)")}
-            if "ads_page" not in cols:
-                db.execute("ALTER TABLE client ADD COLUMN ads_page TEXT NOT NULL DEFAULT ''")
-            # v6: the ledger (decision 7); every Ativo client starts billed, with an open cycle
-            if "billed" not in cols:
-                db.execute("ALTER TABLE client ADD COLUMN billed INTEGER NOT NULL DEFAULT 1")
-            for row in db.execute("SELECT id FROM client WHERE state='Ativo' AND billed"):
-                self._open_cycle(db, row[0], None)
-            # v8: meta_account (decision 8, phase 2) is a new table: SCHEMA creates it
-            # v9: campaign, review and insight (campaign tracking) are new tables too
-            # v10: one Meta connection per portfolio (meta_connection, meta_log are new
-            # tables); each ad account remembers which portfolio's token reads it
-            cols = {r[1] for r in db.execute("PRAGMA table_info(meta_account)")}
-            if "business_id" not in cols:
-                db.execute(
-                    "ALTER TABLE meta_account ADD COLUMN business_id TEXT NOT NULL DEFAULT ''"
-                )
-            # v11: Ads Manager parity. The account's time zone ("today" is its day); the
-            # campaign's own budget; Resultados per day with the action type they count
-            if "timezone_name" not in cols:
-                db.execute(
-                    "ALTER TABLE meta_account ADD COLUMN timezone_name TEXT NOT NULL DEFAULT ''"
-                )
-            cols = {r[1] for r in db.execute("PRAGMA table_info(campaign)")}
-            for col in ("daily_budget_cents", "lifetime_budget_cents"):
-                if col not in cols:
-                    db.execute(f"ALTER TABLE campaign ADD COLUMN {col} INTEGER")
-            cols = {r[1] for r in db.execute("PRAGMA table_info(insight)")}
-            if "results" not in cols:
-                db.execute("ALTER TABLE insight ADD COLUMN results INTEGER")
-            if "result_indicator" not in cols:
-                db.execute(
-                    "ALTER TABLE insight ADD COLUMN result_indicator TEXT NOT NULL DEFAULT ''"
-                )
-            # v13: usage (decision 11) is a new table: SCHEMA creates it
-            # v14: report_link (decision 12, the client's public link) is a new table too
-            # v16: push_sub (a device that asked for notifications, push.py) is one more
-            # v18: Publicações (docs/publishing-spec.md): ig_connection, ig_account and post
-            # are new tables. v17 was the publishing beta's own, on acceptance only: its file
-            # has done that beta's one-time copy out of ig_profile, which nothing reads now
-            db.execute("DROP TABLE IF EXISTS ig_profile")
-            # the number only goes up: after a rollback this release runs on a newer file
-            db.execute(
-                "INSERT INTO meta(key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE "
-                "SET value=excluded.value "
-                "WHERE CAST(meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)",
-                (str(SCHEMA_VERSION),),
-            )
             if not db.execute("SELECT 1 FROM option LIMIT 1").fetchone():
                 for lst, values in DEFAULT_OPTIONS.items():
                     db.executemany(
                         "INSERT INTO option(list, value, pos) VALUES (?,?,?)",
                         [(lst, v, i) for i, v in enumerate(values)],
                     )
-
-    @contextlib.contextmanager
-    def db(self):
-        conn = sqlite3.connect(self.path, timeout=10)
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.row_factory = sqlite3.Row
-        try:
-            with conn:  # commit on success, roll back on error
-                yield conn
-        finally:
-            conn.close()
 
     # ---- options and people ---------------------------------------------------------------
 
@@ -846,17 +592,16 @@ class Store:
     def members(self) -> list[dict]:
         with self.db() as db:
             rows = db.execute(
-                "SELECT a.id, a.name, a.email, a.is_admin, a.disabled, a.created, "
+                "SELECT a.id, a.name, a.avatar, a.is_admin, a.disabled, a.created, "
                 "(SELECT COUNT(*) FROM passkey p WHERE p.account=a.id) AS passkeys, "
                 "(SELECT MAX(last_used) FROM passkey p WHERE p.account=a.id) AS last_seen, "
-                "(SELECT group_concat(DISTINCT p.rp_id) FROM passkey p "
+                "(SELECT string_agg(DISTINCT p.rp_id, ',') FROM passkey p "
                 "WHERE p.account=a.id AND p.rp_id<>'') AS domains "
                 "FROM account a ORDER BY a.disabled, a.id"
             ).fetchall()
-        # the address itself stays private; teammates only get the Gravatar hash
+        # the address itself stays private: the view gives teammates only the Gravatar hash
         out = []
         for r in map(dict, rows):
-            r["avatar"] = gravatar(r.pop("email"))
             r["domains"] = sorted((r["domains"] or "").split(",")) if r["domains"] else []
             out.append(r)
         return out
@@ -914,8 +659,9 @@ class Store:
                 cols = ", ".join(vals)
                 marks = ", ".join("?" for _ in vals)
                 cid = db.execute(
-                    f"INSERT INTO client({cols}) VALUES ({marks})", tuple(vals.values())
-                ).lastrowid
+                    f"INSERT INTO client({cols}) VALUES ({marks}) RETURNING id",
+                    tuple(vals.values()),
+                ).fetchone()[0]
             else:
                 if not db.execute("SELECT 1 FROM client WHERE id=?", (cid,)).fetchone():
                     raise NotFound("cliente não encontrado")
@@ -1250,7 +996,8 @@ class Store:
     @staticmethod
     def _set_history_pending(db, meta_ids: list[str]) -> None:
         db.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES ('history_pending', ?)",
+            "INSERT INTO meta(key, value) VALUES ('history_pending', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (json.dumps(meta_ids),),
         )
 
@@ -1512,7 +1259,8 @@ class Store:
             vals = clean(CAMPAIGN_FIELDS, data, db, partial=True)
             merged = {**self._campaign_settings(db), **vals}
             db.execute(
-                "INSERT OR REPLACE INTO setting(key, value) VALUES ('campaigns', ?)",
+                "INSERT INTO setting(key, value) VALUES ('campaigns', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (json.dumps(merged),),
             )
         obs.event("campaign_settings", account=by, changed=sorted(vals))
@@ -1625,9 +1373,11 @@ class Store:
         {client id: {"by": name or None, "at": created}}."""
         with self.db() as db:
             rows = db.execute(
-                "SELECT k.client, a.name AS by, MAX(r.created) AS at FROM review r "
+                "SELECT DISTINCT ON (k.client) k.client, a.name AS by, r.created AS at "
+                "FROM review r "
                 "JOIN campaign k ON k.id=r.campaign LEFT JOIN account a ON a.id=r.account "
-                "WHERE r.\"on\"=? AND k.state IN ('active', 'paused', 'ended') GROUP BY k.client",
+                "WHERE r.\"on\"=? AND k.state IN ('active', 'paused', 'ended') "
+                "ORDER BY k.client, r.created DESC",
                 (on,),
             ).fetchall()
         return {r["client"]: {"by": r["by"], "at": r["at"]} for r in rows}
@@ -1694,7 +1444,7 @@ class Store:
             rows = db.execute(
                 "SELECT l.*, a.name AS by_name FROM report_link l "
                 "LEFT JOIN account a ON a.id=l.created_by WHERE l.campaign=? "
-                "ORDER BY l.created DESC, l.rowid DESC",
+                "ORDER BY l.created DESC, l.seq DESC",
                 (cid,),
             ).fetchall()
         return [self._link_row(r) for r in rows]
@@ -1743,7 +1493,7 @@ class Store:
     def reload_mark(self) -> str:
         """What every answer carries as X-Pauta-Reload and the page keeps from its boot data:
         when the two differ, the page reloads itself at the next change of screen. It is
-        RELOAD_EPOCH (a release that needs it) and a counter in the file (`pauta reload`, run
+        RELOAD_EPOCH (a release that needs it) and a counter in the database (`pauta reload`, run
         by another process: the server reads it again every couple of seconds)."""
         until, mark = self._reload
         if time.monotonic() < until:
@@ -1751,7 +1501,7 @@ class Store:
         try:
             with self.db() as db:
                 row = db.execute("SELECT value FROM meta WHERE key='reload'").fetchone()
-        except sqlite3.Error:  # an answer (the health check's 503 too) never fails on this
+        except (psycopg.Error, NoScope):  # an answer (a 503, a 404) never fails on this
             return mark
         mark = f"{RELOAD_EPOCH}.{row['value'] if row else 0}"
         self._reload = (time.monotonic() + RELOAD_RECHECK_SECONDS, mark)
@@ -1762,7 +1512,8 @@ class Store:
         with self.db() as db:
             db.execute(
                 "INSERT INTO meta(key, value) VALUES ('reload', '1') "
-                "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
+                "ON CONFLICT(key) DO UPDATE "
+                "SET value = CAST(CAST(meta.value AS INTEGER) + 1 AS TEXT)"
             )
         self._reload = (0.0, "")
         return self.reload_mark()
@@ -1770,7 +1521,8 @@ class Store:
     def set_sync_state(self, at: str, error: str) -> None:
         with self.db() as db:
             db.executemany(
-                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                "INSERT INTO meta(key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 [("sync_at", at), ("sync_error", error or "")],
             )
 
@@ -1793,7 +1545,8 @@ class Store:
                 raise Invalid("informe o valor padrão")
             merged = {**self._settings(db), **vals}
             db.execute(
-                "INSERT OR REPLACE INTO setting(key, value) VALUES ('finance', ?)",
+                "INSERT INTO setting(key, value) VALUES ('finance', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (json.dumps(merged),),
             )
             return merged
@@ -1968,7 +1721,7 @@ class Store:
         month = month or this_month
         with self.db() as db:
             clients = db.execute(
-                "SELECT * FROM client WHERE state='Ativo' AND billed ORDER BY name COLLATE NOCASE"
+                "SELECT * FROM client WHERE state='Ativo' AND billed=1 ORDER BY name COLLATE NOCASE"
             ).fetchall()
             rows = []
             for c in map(dict, clients):
@@ -2101,8 +1854,8 @@ class Store:
             cols = ", ".join(vals)
             marks = ", ".join("?" for _ in vals)
             rid = db.execute(
-                f"INSERT INTO request({cols}) VALUES ({marks})", tuple(vals.values())
-            ).lastrowid
+                f"INSERT INTO request({cols}) VALUES ({marks}) RETURNING id", tuple(vals.values())
+            ).fetchone()[0]
             db.execute(
                 "INSERT INTO event(request, account, kind, text) VALUES (?,?,'created',?)",
                 (rid, by, "alerta" if alert else ""),
@@ -2332,7 +2085,8 @@ class Store:
     def set_usage_enabled(self, enabled: bool) -> None:
         with self.db() as db:
             db.execute(
-                "INSERT OR REPLACE INTO setting(key, value) VALUES ('usage.enabled', ?)",
+                "INSERT INTO setting(key, value) VALUES ('usage.enabled', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 ("true" if enabled else "false",),
             )
 
@@ -2352,17 +2106,3 @@ class Store:
             return db.execute(
                 "DELETE FROM usage WHERE at < datetime('now', ?)", (f"-{int(days)} days",)
             ).rowcount
-
-    # ---- backups ----------------------------------------------------------------------------
-
-    def backup(self, dest: Path) -> Path:
-        dest = Path(dest)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        src = sqlite3.connect(self.path)
-        out = sqlite3.connect(dest)
-        try:
-            src.backup(out)
-        finally:
-            out.close()
-            src.close()
-        return dest
