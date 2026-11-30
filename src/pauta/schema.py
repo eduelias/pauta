@@ -67,7 +67,9 @@ CREATE TABLE control.invite (
 CREATE TABLE control.membership (
     account BIGINT NOT NULL REFERENCES control.account(id) ON DELETE CASCADE,
     tenant BIGINT NOT NULL REFERENCES control.tenant(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role ~ '^[a-z]+$'), is_admin BIGINT NOT NULL DEFAULT 0,
+    -- never 'system': that name is the system login's (scope.Database.transaction)
+    role TEXT NOT NULL CHECK (role ~ '^[a-z]+$' AND role <> 'system'),
+    is_admin BIGINT NOT NULL DEFAULT 0,
     disabled BIGINT NOT NULL DEFAULT 0, expires TEXT,
     created TEXT NOT NULL DEFAULT pauta.datetime('now'),
     PRIMARY KEY (account, tenant)

@@ -94,3 +94,11 @@ def test_staff_read_their_people_and_never_write_them(two_tenants):
         ("t1.account", "SELECT"),
         ("t1.passkey", "SELECT"),
     ]
+
+
+def test_no_membership_can_name_the_system(database):
+    """A member's role picks the database role a request runs as; 'system' would pick the
+    system login, so no membership may carry it."""
+    aid = pg.member("Ana")
+    with pytest.raises(psycopg.errors.CheckViolation), pg.control() as db:
+        db.execute("UPDATE membership SET role='system' WHERE account=?", (aid,))
