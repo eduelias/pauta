@@ -10,10 +10,13 @@ readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Eduardo Elias Saleh" }]
 dependencies = [
-    # the one exception to "stdlib only": passkey signature checks need real crypto
+    # passkey signature checks need real crypto
     "webauthn>=2.2,<4",
     # webauthn's own crypto library, named because push.py signs with it too
     "cryptography>=42",
+    # Postgres (docs/designs/2026-11-22_tenants-and-sellers.md, decision 6 drops "SQLite,
+    # stdlib only"); the binary wheel carries libpq, so du7 needs no system package
+    "psycopg[binary,pool]>=3.2",
 ]
 
 [project.urls]

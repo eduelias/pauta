@@ -8,6 +8,8 @@
 ## The flow
 
 1. `make setup` once (needs [uv](https://docs.astral.sh/uv/) and Node for the JS check).
+   `make db` starts the Postgres the move to it is built on (needs Docker); without it the
+   tests that need it are skipped, and CI runs them.
 2. A branch per change: `git switch -c feat/short-name` (or `fix/…`). Never push to `main`;
    the repository refuses it.
 3. Make the change with its tests (`tests/unit`, `tests/api`, and `tests/e2e` for anything on

@@ -1,0 +1,24 @@
+# Pauta's Postgres (docs/designs/2026-11-22_tenants-and-sellers.md, Part A): one container,
+# reachable from this machine only. On a laptop `make db` starts it for the tests; on du7 the
+# provisioning starts it with the password from 1Password and the data on the Pi's own disk
+# (not the NAS disks, which can mount late after a power cut).
+name: pauta-postgres
+services:
+  postgres:
+    # pinned: a new major version needs a dump and restore, so it is a decision, not a pull
+    image: postgres:17.12@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${PAUTA_PG_PASSWORD:?the superuser password (make db sets a local one)}
+    ports:
+      - "127.0.0.1:${PAUTA_PG_PORT:-55432}:5432"
+    volumes:
+      - ${PAUTA_PG_DATA:-pauta-pg}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pauta-pg:
