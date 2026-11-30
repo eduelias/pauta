@@ -43,6 +43,22 @@ come along, so their headings below have no links.
   saiu ou por que falhou. O que a API do Instagram não permite continua manual: link ou
   enquete no Story e música da biblioteca do Instagram no Reel.
 
+### Security
+
+- du7: a produção passa a rodar com um usuário só dela (`pauta`), como a aceitação já
+  fazia, e não mais com o usuário de login do dono. O banco, a chave de sessão e os tokens
+  ficam em `/var/lib/pauta`, os backups em `/var/backups/pauta`, e o serviço não enxerga
+  mais `/home` nem os outros discos. Cada versão instalada passa a ser do root depois de
+  montada (o serviço lê, não altera) e o código dela só roda dentro do sandbox do serviço.
+  A cópia para o NAS virou uma unidade própria (`pauta-backup-nas`), e os comandos do dono
+  no du7 passam a ser `sudo pauta-cli …`. Nada muda no du7 com o release: vale depois de
+  rodar `deploy/provision-du7.sh` lá, que faz a mudança uma única vez (segundos fora do
+  ar, ninguém precisa entrar de novo) e guarda a cópia antiga. Passo a passo e como
+  desfazer: `deploy/README.md`, "Production's own user".
+- du7: a aceitação também deixa de enxergar os outros discos (`/media`, `/mnt`). Já
+  aplicado no du7 em 2026-11-20 (`deploy/provision-branch-env.sh acc` e reinício do
+  `pauta-acc`).
+
 ## [1.19.0] - 2026-11-28
 
 ### Added
