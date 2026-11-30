@@ -10,6 +10,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
+import pg
 from pauta.scope import NoScope, Scope, acting
 
 
@@ -25,14 +26,17 @@ def test_staff_run_sqlite_spelled_sql_and_rows_read_by_name_and_position(databas
     assert (row["name"], row[1], dict(row)) == ("Ação", "Ação", {"id": 1, "name": "Ação"})
 
 
+# a role is the environment's: its name starts with the database's (two environments in one
+# Postgres never share one)
+STAFF_ROLE = f"{pg.DBNAME}_t1_staff"
 WHO = "SELECT current_user, current_setting('search_path'), current_setting('pauta.account', true)"
 
 
 def test_each_transaction_runs_as_its_own_scope_and_leaves_nothing_behind(database):
     """16 threads on a pool of 8, each scope checked inside its own transaction (Part A)."""
     scopes = [
-        (Scope(tenant=1, account=7, role="staff"), ("t1_staff", "t1, pauta", "7")),
-        (Scope(tenant=1, account=None, role="staff"), ("t1_staff", "t1, pauta", "")),
+        (Scope(tenant=1, account=7, role="staff"), (STAFF_ROLE, "t1, pauta", "7")),
+        (Scope(tenant=1, account=None, role="staff"), (STAFF_ROLE, "t1, pauta", "")),
         (Scope(tenant=1, role="system"), ("pauta_system", "t1, pauta", "")),
         (Scope(tenant=None, account=3, role="system"), ("pauta_system", "control, pauta", "3")),
     ]

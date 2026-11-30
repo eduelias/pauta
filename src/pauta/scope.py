@@ -157,6 +157,8 @@ class Database:
             )
             for url in (app_url, system_url)
         )
+        with self._system.connection() as pg:  # role names carry it (schema.tenant_role)
+            self.environment = pg.execute("SELECT current_database()").fetchone()[0]
 
     def close(self) -> None:
         self._app.close()
@@ -168,7 +170,7 @@ class Database:
         if scope is None:
             raise NoScope("no scope: say who this runs as (scope.acting)")
         system = scope.role == "system"
-        role = "" if system else tenant_role(scope.tenant, scope.role)
+        role = "" if system else tenant_role(self.environment, scope.tenant, scope.role)
         path = "control, pauta" if scope.tenant is None else f"t{int(scope.tenant)}, pauta"
         account = "" if scope.account is None else str(int(scope.account))
         with (self._system if system else self._app).connection() as pg:  # commits, or rolls back

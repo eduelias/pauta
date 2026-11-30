@@ -88,7 +88,7 @@ def test_staff_read_their_people_and_never_write_them(two_tenants):
     sql = (
         "SELECT v, p FROM unnest(ARRAY['t1.account', 't1.passkey']) v, "
         "unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) p "
-        "WHERE has_table_privilege('t1_staff', v, p)"
+        f"WHERE has_table_privilege('{pg.DBNAME}_t1_staff', v, p)"
     )
     assert run(two_tenants, Scope(tenant=1, role="system"), sql) == [
         ("t1.account", "SELECT"),

@@ -63,7 +63,7 @@ CREATE TABLE control.invite (
     created_by BIGINT, created TEXT NOT NULL DEFAULT pauta.datetime('now'),
     account BIGINT REFERENCES control.account(id)
 );
--- `role` names the database role t<tenant>_<role>; `expires` empty for an ordinary member
+-- `role` names the database role (tenant_role); `expires` empty for an ordinary member
 CREATE TABLE control.membership (
     account BIGINT NOT NULL REFERENCES control.account(id) ON DELETE CASCADE,
     tenant BIGINT NOT NULL REFERENCES control.tenant(id) ON DELETE CASCADE,
@@ -277,11 +277,15 @@ WHERE m.expires IS NULL OR m.expires > pauta.datetime('now');
 """
 
 
-def tenant_role(tenant: int, kind: str) -> str:
-    """The database role a member of `tenant` acts as: t<tenant>_<kind>, from the membership."""
-    if not re.fullmatch(r"[a-z]+", kind):
-        raise ValueError(f"not a role: {kind!r}")
-    return f"t{int(tenant)}_{kind}"
+def tenant_role(environment: str, tenant: int, kind: str) -> str:
+    """The database role a member of `tenant` acts as, `<environment>_t<tenant>_<kind>`, the
+    kind from the membership. Roles belong to the whole Postgres server, so the environment
+    (its database's name: `pauta`, `pauta_acc`...) is in the name: acceptance's code can then
+    never be given production's roles, and each environment's system login administers its own.
+    """
+    if not re.fullmatch(r"[a-z]+", kind) or not re.fullmatch(r"[a-z_][a-z0-9_]*", environment):
+        raise ValueError(f"not a role: {environment!r}, {kind!r}")
+    return f"{environment}_t{int(tenant)}_{kind}"
 
 
 def _login(app: str) -> str:
@@ -308,7 +312,8 @@ def _apply(conn: psycopg.Connection, schema: str, steps: list[str]) -> None:
 
 
 def _grant_staff(conn: psycopg.Connection, tenant: int, app: str) -> None:
-    schema, staff = f"t{int(tenant)}", tenant_role(tenant, "staff")
+    environment = conn.execute("SELECT current_database()").fetchone()[0]
+    schema, staff = f"t{int(tenant)}", tenant_role(environment, tenant, "staff")
     conn.execute(
         f"""
         DO $$ BEGIN
