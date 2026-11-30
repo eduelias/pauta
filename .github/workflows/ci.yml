@@ -62,6 +62,19 @@ jobs:
       matrix:
         # du7 runs 3.11 (Debian bookworm); the newer ones catch deprecations early
         python: ["3.11", "3.12", "3.13"]
+    # the tests that need Postgres (tests/pg.py) fail here rather than skip; the image is the
+    # one deploy/postgres/compose.yml pins, the password a throwaway for this job
+    services:
+      postgres:
+        image: postgres:17.12@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
+        env:
+          POSTGRES_PASSWORD: pauta-dev
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s
+          --health-retries 10
+    env:
+      PAUTA_PG_REQUIRED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0

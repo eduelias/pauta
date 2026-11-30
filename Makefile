@@ -1,5 +1,5 @@
 # The same checks CI runs, for before you push. `make help` lists them.
-.PHONY: help setup lint fmt test test-fast e2e check acc dev run demo release
+.PHONY: help setup db lint fmt test test-fast e2e check acc dev run demo release
 
 help:  ## this list
 	@grep -E '^[a-z0-9 -]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
@@ -7,6 +7,10 @@ help:  ## this list
 setup:  ## install dev tools and Chromium for the browser tests
 	uv sync --extra dev --extra e2e
 	uv run playwright install chromium
+
+# the local Postgres the tests use (deploy/postgres/compose.yml); the password is a local one
+db:  ## start Postgres for the tests on 127.0.0.1:55432 (Docker); tests that need it skip without
+	PAUTA_PG_PASSWORD=pauta-dev docker compose -f deploy/postgres/compose.yml up -d --wait
 
 lint:  ## ruff, formatting, JS syntax, shellcheck, actionlint
 	uv lock --check

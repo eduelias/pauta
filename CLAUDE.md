@@ -72,6 +72,7 @@ Concluído. UI is Brazilian Portuguese; code, comments and docs are English.
 
 ```
 make setup     # uv sync with dev + e2e extras, Chromium for Playwright
+make db        # Postgres on 127.0.0.1:55432 for the tests that need it (Docker; they skip without)
 make test-fast # the inner loop: unit and API tests in parallel, no coverage (~5 s)
 make check     # lint + unit/API tests (coverage >= 90%) + browser tests: what CI runs (~30 s)
 make test      # just unit and API tests with coverage (~7 s)

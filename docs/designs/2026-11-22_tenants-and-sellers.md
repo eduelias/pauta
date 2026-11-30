@@ -241,7 +241,7 @@ no seller. The **owner** is Du7's owner, who operates Pauta.
 ### Decided by the author
 
 Decisions 1 to 11 were made on 2026-11-22; decisions 12 to 15 on 2026-11-23, after the
-trial.
+trial; decision 16 on 2026-11-30, when stage 1 began.
 
 | # | Question | Decision |
 |---|---|---|
@@ -260,6 +260,7 @@ trial.
 | 13 | What a tenant's view of its people is called | Two views in each tenant's schema, `account` and `passkey`: the names `Store`'s SQL already reads. The plan called it `member` until the trial; see Part B |
 | 14 | The order of names with accents | The natural order: "Ação" sorts among the A's, where SQLite puts it after "z". The one exception to goal 9; see Part A |
 | 15 | How a seller policy says "assigned to the account" | One array of the seller's client ids, computed once per statement. The trial also ran a function called per row, which was slower; see Part C |
+| 16 | How environments that share one Postgres keep their roles apart | Every role's name starts with its environment, which is the database's name: production's database `pauta` has `pauta_system`, `pauta_app`, `pauta_t1_staff`; acceptance's `pauta_acc` has `pauta_acc_system`, `pauta_acc_app`, `pauta_acc_t1_staff`. Roles belong to the whole server, so with shared names acceptance's system login could not grant `t1_staff` to its own app login, and only `CONNECT` would keep acceptance's code out of production. The other way, a container per environment, was set aside: three Postgres processes on the Pi |
 
 ### The layout
 
@@ -284,8 +285,10 @@ trial.
  roles
    pauta_system    owns everything; migrations, sign-in, the sync, the CLI, fan-out
    pauta_app       what the service connects as; has no rights of its own
-   t1_staff, t1_seller, t2_staff, t2_seller, ...
+   pauta_t1_staff, pauta_t1_seller, pauta_t2_staff, pauta_t2_seller, ...
                    rights on one tenant's schema only; pauta_app may switch to them
+ every role starts with its environment, the database's name (decision 16); this is
+ production's database, `pauta`. In the text, `t1_staff` is short for `<environment>_t1_staff`
 ```
 
 Of today's 24 tables, three move to `control` (`account`, `passkey`, `invite`) and 21
@@ -304,7 +307,7 @@ the 24 are Publicações' (`post`, `ig_account`, `ig_connection`), on `main` sin
 3.  `_dispatch` tells the store the tenant, the account and the role. The handler runs.
     Handlers do not change and never pass any of the three on.
 4.  For every transaction, `Store.db()` on the `pauta_app` connection does three things
-    that last for that transaction only: switch to the role `t<tenant>_<role>`, point
+    that last for that transaction only: switch to the role `<environment>_t<tenant>_<role>`, point
     the search path at schema `t<tenant>`, and record the account id for the policies.
 5.  The SQL already in `Store` then runs through the adapter of Part A:
     `SELECT ... FROM client` finds the tenant's `client`, with that role's grants and
@@ -1045,7 +1048,9 @@ Five stages. Each is its own pull requests and its own release, and each ends wi
 from stage 0's numbers; the later stages are sized when stage 1 is done.
 
 Names fixed for all stages: schema `control`; tenant schemas `t<id>`; roles
-`pauta_system`, `pauta_app`, `t<id>_staff`, `t<id>_seller`; the per-transaction setting
+`<environment>_system`, `<environment>_app`, `<environment>_t<id>_staff`,
+`<environment>_t<id>_seller`, where the environment is the database's name (`pauta` in
+production, decision 16); the per-transaction setting
 `pauta.account`; the driver `psycopg` 3 with its pool. Postgres is pinned to one major
 version, 15 or later (report views need `security_invoker`), chosen in stage 0.
 

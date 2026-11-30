@@ -13,6 +13,8 @@ from pauta.meta import Meta
 from pauta.onedrive import OneDrive
 from softpasskey import ORIGIN, RP_ID, SoftPasskey, call, join
 
+pytest_plugins = ["pg"]  # `database`: Postgres with control and tenant 1 (tests/pg.py)
+
 
 @pytest.fixture()
 def store(tmp_path):
