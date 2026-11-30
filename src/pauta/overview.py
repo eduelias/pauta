@@ -1,6 +1,8 @@
 """Campanhas' Visão geral (docs/campaign-overview-spec.md): every client on one row, the
-ones that need a look first. Pure arithmetic over what `Store.campaign_overview` sums from
-the stored daily numbers: no call to Meta, nothing written.
+ones that need a look first. `rows` and `flags` are pure arithmetic over what
+`Store.campaign_overview` sums from the stored daily numbers; `build` gathers their inputs
+(Meta's kept account list for the balances, never a fresh read when one is kept), and
+`open_by_alerts` turns the flags the team chose into pedidos after a sync.
 
 A row's flags are fixed rules a person can check against Ads Manager. They always compare
 the last 7 full days with the 7 before (never today: its numbers are still moving, and
@@ -12,7 +14,9 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from .db import CAMPAIGN_DEFAULTS, cents_per, period_results
+from . import obs
+from .db import CAMPAIGN_DEFAULTS, CAMPAIGN_STATES, cents_per, period_results
+from .meta import NOT_CONNECTED, MetaError, local_today
 
 FLAG_DAYS = 7  # the flags' two windows: the last 7 full days and the 7 before
 TREND_DAYS = 14  # the small line on each row, ending yesterday
@@ -251,3 +255,111 @@ def rows(
         )
     out.sort(key=lambda r: (-r["level"], -len(r["flags"]), -r["period"]["spend_cents"]))
     return out
+
+
+def team_day(store) -> str:
+    """The team's today: the first linked ad account's day (its time zone), else the
+    default zone's. Never the server's own date (du7 runs on CET, Brazil is behind)."""
+    tz = next((a["timezone_name"] for a in store.meta_accounts() if a["client"]), "")
+    return local_today(tz).isoformat()
+
+
+def build(store, meta, since: str, until: str, today: str, admin: bool = True) -> list[dict]:
+    """The Visão geral's rows for `since`..`until`: the stored sums, each client's balance
+    from Meta's kept account list (none when Meta won't say) and why its numbers aren't
+    arriving (the reason spelled out for an `admin`, a neutral line for anyone else)."""
+    last, before = flag_windows(today)
+    windows = {
+        "period": (since, until),
+        "previous": previous(since, until),
+        "last": last,
+        "before": before,
+    }
+    clients = store.campaign_overview(windows, trend_window(today), today)
+    for c in clients:
+        c["sums"] = {name: sums(days) for name, days in c.pop("rows").items()}
+    live: dict[str, dict] = {}
+    if meta.connected:
+        try:
+            live = {a["id"]: a for a in meta.accounts()}
+        except MetaError:
+            pass  # a balance is never the list's problem: shown as null
+    revoked = {  # a connection out of use: every account under it
+        c["business_id"]: c["error"] or c["state"]
+        for c in store.connections()
+        if c["state"] != "ok"
+    }
+    # per ad account, in the flags' last window: what it spent ("Não acompanhar"
+    # campaigns draw on the same balance) and whether a campaign is live on it
+    spent: dict[str, int] = {}
+    running: set[str] = set()
+    for c in store.campaign_rows(*last, CAMPAIGN_STATES):
+        for k in c["campaigns"]:
+            spent[k["account_id"]] = spent.get(k["account_id"], 0) + k["spend_cents"]
+            if k["state"] == "active":
+                running.add(k["account_id"])
+    accounts: dict[int, list[dict]] = {}
+    problems: dict[int, str] = {}
+    for a in store.meta_accounts():
+        if not a["client"]:
+            continue
+        cid = a["client"]["id"]
+        left = ((live.get(a["id"]) or {}).get("balance") or {}).get("remaining_cents")
+        accounts.setdefault(cid, []).append(
+            {
+                "remaining_cents": left,
+                "spend_cents": spent.get(a["id"], 0),
+                "active": a["id"] in running,
+            }
+        )
+        # else the account's own trouble in the last pass, never its neighbours' (kept
+        # in memory: empty from a restart until the first pass ends, a minute later)
+        why = revoked.get(a["business_id"]) or meta.unsynced.get(a["id"])
+        if not meta.connected:
+            why = NOT_CONNECTED
+        if why:
+            problems[cid] = f"{NO_DATA}: {why}" if admin else NO_DATA
+    return rows(
+        clients,
+        today,
+        windows["previous"][0],
+        {cid: balance(mine) for cid, mine in accounts.items()},
+        problems,
+        store.seen_on(today),
+        store.reviews_used(),
+        store.campaign_settings(),
+    )
+
+
+def opening(rows: list[dict], open_on: dict[str, str], recent: set) -> list[tuple]:
+    """The pedidos the team's rules open after a sync: (client id, kind, what), one per
+    kind a row's flags are mapped to in `open_on` (two flags on one kind make one pedido
+    with both sentences), none for a (client, kind) in `recent` (`Store.recent_kinds`)."""
+    out = []
+    for r in rows:
+        texts: dict[str, list[str]] = {}
+        for f in r["flags"]:
+            kind = open_on.get(f["key"])
+            if kind and (r["id"], kind) not in recent:
+                texts.setdefault(kind, []).append(f["text"])
+        out += [(r["id"], kind, "; ".join(t)) for kind, t in texts.items()]
+    return out
+
+
+def open_by_alerts(store, meta) -> int:
+    """After a sync: one pedido per alert the team mapped to a kind (Configurações →
+    Campanhas), unless that client has one of that kind open or opened in the last
+    FLAG_DAYS days (the alerts look back that far, so a fix takes that long to show).
+    Returns how many were opened."""
+    open_on = store.campaign_settings()["open_on"]
+    if not open_on:
+        return 0
+    today = team_day(store)
+    last = flag_windows(today)[0]
+    since = (date.fromisoformat(today) - timedelta(days=FLAG_DAYS)).isoformat()
+    todo = opening(build(store, meta, *last, today), open_on, store.recent_kinds(since))
+    for cid, kind, what in todo:
+        store.create_request({"client": cid, "kind": kind, "what": what}, None, alert=True)
+    if todo:
+        obs.event("alert_requests", opened=len(todo))
+    return len(todo)

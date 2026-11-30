@@ -219,3 +219,38 @@ def test_the_alert_settings_are_the_admins_and_the_rows_follow_them(team, fake_m
     status, out, _ = call(url, {"rise_pct": 1}, nato, method="PATCH")
     assert status == 400 and "a alta de custo" in out["error"]
     assert call(f"{base}/api/export", cookie=nato)[1]["campaign_settings"]["unseen_days"] == 0
+
+
+def test_an_alert_the_team_mapped_opens_one_pedido_after_a_sync(team, fake_meta, monkeypatch):
+    """Configurações → Campanhas, "Abrir pedido quando": an alert mapped to a kind opens a
+    pedido of that kind for the client at the end of a sync pass, with the alert's sentence
+    and the Pauta as author; the next pass doesn't open it again. Nothing is mapped by
+    default, so the first sync opened nothing."""
+    monkeypatch.setitem(BALANCE, "111", {"spend_cap": "1000", "amount_spent": "0"})  # R$ 10
+    monkeypatch.setattr(server_mod, "MANUAL_SYNC_SECONDS", 0)
+    base, nato, piero, _ = synced(team, fake_meta)
+    assert call(f"{base}/api/requests", cookie=nato)[1] == []
+    url = f"{base}/api/campaigns/settings"
+    assert call(url, cookie=nato)[1]["open_on"] == {}
+    status, out, _ = call(url, {"open_on": {"balance": "Ajustar verba"}}, nato, method="PATCH")
+    assert status == 200 and out["open_on"] == {"balance": "Ajustar verba"}
+    flags = {c["name"]: c["flags"] for c in get(base, piero)["clients"]}
+    balance = [f["text"] for f in flags[CLINIC] if f["key"] == "balance"]
+    assert balance == ["saldo acaba hoje"]
+
+    sync_now(base, nato)
+    reqs = call(f"{base}/api/requests", cookie=nato)[1]
+    assert [(r["client_name"], r["kind"], r["what"], r["status"]) for r in reqs] == [
+        (CLINIC, "Ajustar verba", balance[0], "todo")
+    ]
+    r = call(f"{base}/api/requests/{reqs[0]['id']}", cookie=nato)[1]
+    events = [(e["kind"], e["text"], e["account"]) for e in r["events"]]
+    assert events == [("created", "alerta", None)]
+    sync_now(base, nato)
+    assert len(call(f"{base}/api/requests", cookie=nato)[1]) == 1  # still open: not again
+
+    # only campaign alerts can be mapped, and only to a kind name
+    for bad in ({"unseen": "Outro"}, {"balance": 3}, ["balance"]):
+        status, out, _ = call(url, {"open_on": bad}, nato, method="PATCH")
+        assert status == 400, bad
+    assert call(url, {"open_on": {}}, nato, method="PATCH")[1]["open_on"] == {}

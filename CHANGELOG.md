@@ -5,7 +5,43 @@ What changed in each release of Pauta. The format follows
 [Semantic Versioning](https://semver.org/). Write new entries under **Unreleased** as you
 go; `scripts/release.py cut X.Y.Z` turns them into the next release's notes.
 
+Versions up to 1.17.0 were released from an earlier, private repository; their tags did not
+come along, so their headings below have no links.
+
 ## [Unreleased]
+
+### Added
+
+- **Publicações (beta, só onde o app do Instagram estiver configurado).** Um módulo novo,
+  com integração própria e separada da de Campanhas: um administrador conecta o Instagram
+  uma vez por portfólio (login da Meta), todas as contas profissionais que o portfólio
+  compartilha aparecem na lista, e ele diz de qual cliente é cada conta, como já faz com
+  as contas de anúncios. Um cliente pode ter várias contas. O time cria publicações com
+  uma imagem, a legenda e, se quiser, uma hora marcada. **Publicar agora**
+  espera o Instagram e diz como terminou; **Agendar** guarda a publicação e a Pauta publica
+  na hora (o Instagram não agenda pela API). A imagem escolhida vira JPEG no navegador, na
+  largura que o Instagram aceita, e uma proporção fora de 4:5 a 1,91:1 é recusada antes de
+  enviar. Uma recusa do Instagram fica na própria publicação, com o motivo, e ela continua
+  ali para sair de novo. O `@` do cadastro do cliente serve de sugestão para a conta
+  dele, e a Pauta pergunta antes de passar uma
+  conta para outro cliente. Desconectar um portfólio mantém as contas na lista com os
+  clientes delas, sem conexão; uma publicação cuja conta não está conectada, ou não é mais
+  do cliente dela, diz isso na lista e não sai. Sem
+  `PAUTA_IG_APP_ID`, `PAUTA_IG_CONFIG_ID` e o arquivo `<db>.ig-secret` nada disso
+  aparece: produção não muda. A conexão usa o "Unified Login" da Meta (o login do
+  Instagram deixou de existir para apps novos), com só as duas permissões de publicar.
+  Esquema v18 (`ig_connection`, `ig_account`, `post`). API: `GET /api/publishing`,
+  `POST /api/instagram/connect`, `PATCH`/`DELETE /api/instagram/accounts/{id}`, `DELETE
+  /api/instagram/connections/{id}`, `/api/posts…`. Desenho, limites e o que falta:
+  `docs/publishing-spec.md` e `docs/designs/2026-11-22_publishing-mirrors-meta.md`.
+- **Publicações: Stories e Reels (beta).** Em Nova publicação, **Formato** escolhe entre
+  Feed, Story e Reel. Um Story é uma imagem vertical 9:16 ou um vídeo de 3 a 60 segundos,
+  sem legenda; um Reel é um vídeo de 3 segundos a 15 minutos, com legenda, que também
+  aparece na grade do perfil. O vídeo (MP4 ou MOV, até 300 MB) sobe como foi exportado, com
+  o progresso na tela, e dá para assistir antes de publicar. Como o Instagram leva alguns
+  minutos para preparar um vídeo, a publicação fica como "saindo…" e a lista mostra quando
+  saiu ou por que falhou. O que a API do Instagram não permite continua manual: link ou
+  enquete no Story e música da biblioteca do Instagram no Reel.
 
 ### Security
 
@@ -22,6 +58,41 @@ go; `scripts/release.py cut X.Y.Z` turns them into the next release's notes.
 - du7: a aceitação também deixa de enxergar os outros discos (`/media`, `/mnt`). Já
   aplicado no du7 em 2026-11-20 (`deploy/provision-branch-env.sh acc` e reinício do
   `pauta-acc`).
+
+## [1.19.0] - 2026-11-28
+
+### Added
+
+- Clientes → um cliente: **Resumo do período**, com o seletor de período de Campanhas, os
+  números do cliente na Visão geral (investimento, cliques, resultados, comparação com o
+  período anterior, saldo) e os pedidos concluídos no período, do mais recente ao mais antigo.
+- Configurações → Campanhas: **Abrir pedido quando**. Cada alerta das campanhas (volume
+  caindo, custo subindo, sem entrega, saldo acabando) pode abrir sozinho um pedido do tipo
+  escolhido depois de cada leitura da Meta. Não abre outro do mesmo tipo para o cliente
+  enquanto houver um aberto, nem nos 7 dias seguintes. Vem desligado.
+
+## [1.18.0] - 2026-11-24
+
+### Changed
+
+- O código da Pauta agora é público, em https://github.com/eduelias/pauta. A história foi
+  reescrita sem nomes reais; as versões até 1.17.0 saíram do repositório anterior e não têm
+  tag aqui. Para quem usa, nada muda.
+- Uma segunda cópia de teste, https://dev.pauta.cc, ao lado da de aceitação
+  (`make dev`), para qualquer branch sem tirar a aceitação do ar.
+
+## [1.17.0] - 2026-11-22
+
+### Added
+
+- **Notificações no celular e no computador.** Em Perfil → Notificações, "Ativar neste
+  aparelho" faz a Pauta avisar quando outra pessoa cria um pedido, muda o status ou comenta
+  (quem fez a mudança não recebe o próprio aviso). Tocar no aviso abre o pedido. Vale por
+  aparelho: cada pessoa ativa nos que quiser, e "Sair em todos os aparelhos" desliga todos.
+  No iPhone é preciso ter a Pauta instalada na Tela de Início (Safari → Compartilhar →
+  Adicionar à Tela de Início) e abrir por lá. O aviso em si não leva nenhum dado do time:
+  ele só acorda o aparelho, que busca o texto direto na Pauta, com a pessoa que está
+  conectada nele.
 
 ## [1.16.1] - 2026-11-20
 
@@ -927,40 +998,6 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.16.1...HEAD
-[1.16.1]: https://github.com/eduelias/pauta/compare/v1.16.0...v1.16.1
-[1.16.0]: https://github.com/eduelias/pauta/compare/v1.15.1...v1.16.0
-[1.15.1]: https://github.com/eduelias/pauta/compare/v1.15.0...v1.15.1
-[1.15.0]: https://github.com/eduelias/pauta/compare/v1.14.1...v1.15.0
-[1.14.1]: https://github.com/eduelias/pauta/compare/v1.14.0...v1.14.1
-[1.14.0]: https://github.com/eduelias/pauta/compare/v1.13.1...v1.14.0
-[1.13.1]: https://github.com/eduelias/pauta/compare/v1.13.0...v1.13.1
-[1.13.0]: https://github.com/eduelias/pauta/compare/v1.12.1...v1.13.0
-[1.12.1]: https://github.com/eduelias/pauta/compare/v1.12.0...v1.12.1
-[1.12.0]: https://github.com/eduelias/pauta/compare/v1.11.1...v1.12.0
-[1.11.1]: https://github.com/eduelias/pauta/compare/v1.11.0...v1.11.1
-[1.11.0]: https://github.com/eduelias/pauta/compare/v1.10.2...v1.11.0
-[1.10.2]: https://github.com/eduelias/pauta/compare/v1.10.1...v1.10.2
-[1.10.1]: https://github.com/eduelias/pauta/compare/v1.10.0...v1.10.1
-[1.10.0]: https://github.com/eduelias/pauta/compare/v1.9.1...v1.10.0
-[1.9.1]: https://github.com/eduelias/pauta/compare/v1.9.0...v1.9.1
-[1.9.0]: https://github.com/eduelias/pauta/compare/v1.8.4...v1.9.0
-[1.8.4]: https://github.com/eduelias/pauta/compare/v1.8.3...v1.8.4
-[1.8.3]: https://github.com/eduelias/pauta/compare/v1.8.2...v1.8.3
-[1.8.2]: https://github.com/eduelias/pauta/compare/v1.8.1...v1.8.2
-[1.8.1]: https://github.com/eduelias/pauta/compare/v1.8.0...v1.8.1
-[1.8.0]: https://github.com/eduelias/pauta/compare/v1.7.1...v1.8.0
-[1.7.1]: https://github.com/eduelias/pauta/compare/v1.7.0...v1.7.1
-[1.7.0]: https://github.com/eduelias/pauta/compare/v1.6.1...v1.7.0
-[1.6.1]: https://github.com/eduelias/pauta/compare/v1.6.0...v1.6.1
-[1.6.0]: https://github.com/eduelias/pauta/compare/v1.5.1...v1.6.0
-[1.5.1]: https://github.com/eduelias/pauta/compare/v1.5.0...v1.5.1
-[1.5.0]: https://github.com/eduelias/pauta/compare/v1.4.0...v1.5.0
-[1.4.0]: https://github.com/eduelias/pauta/compare/v1.3.0...v1.4.0
-[1.3.0]: https://github.com/eduelias/pauta/compare/v1.2.3...v1.3.0
-[1.2.3]: https://github.com/eduelias/pauta/compare/v1.2.2...v1.2.3
-[1.2.2]: https://github.com/eduelias/pauta/compare/v1.2.1...v1.2.2
-[1.2.1]: https://github.com/eduelias/pauta/compare/v1.2.0...v1.2.1
-[1.2.0]: https://github.com/eduelias/pauta/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/eduelias/pauta/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/eduelias/pauta/releases/tag/v1.0.0
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/eduelias/pauta/compare/v1.18.0...v1.19.0
+[1.18.0]: https://github.com/eduelias/pauta/releases/tag/v1.18.0

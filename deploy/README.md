@@ -22,6 +22,7 @@ phone ──https──▶ home router :443 ──▶ du7 192.168.2.68:443 (Cadd
 | DB of record | `/var/lib/pauta/pauta.db` (`PAUTA_STATE_DIR`; the folder is `pauta`'s alone, 0700): accounts, passkeys, invites, clients, requests |
 | Request files | In a OneDrive (`Apps/Pauta/<cliente>/Pedido <n>/`), not on du7; the DB keeps their ids. The OneDrive token is `/var/lib/pauta/pauta.db.onedrive-token`. See "Files and OneDrive" |
 | Thumbnail cache | `/var/lib/pauta/pauta.db.thumbs/<file id>.<item digest>.<type>`: a file's OneDrive thumbnail, fetched once. A cache: not backed up, safe to delete wholesale (the next view fetches again); clear it when restoring a backup |
+| Notifications | The key that signs pushes is `/var/lib/pauta/pauta.db.push-key` (mode 600, made the first time someone switches notifications on; never in the DB or its backups). du7 calls the browsers' push services over HTTPS (`web.push.apple.com`, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`); nothing to configure. Without the key file, or with a restored DB next to another key, pushes stop reaching the devices until each person switches notifications off and on again on Perfil |
 | Backups | nightly 03:40 (`pauta-backup.timer`) → `/var/backups/pauta` (the `pauta` group, which the owner is in, may read these), then `pauta-backup-nas.service` copies the newest to `/media/nas/backups/pauta` as the drive's owner; 30 days each. Before every deploy → `/var/backups/pauta/pre-deploy` (`pauta` only), 90 days |
 | Units | `/etc/systemd/system/pauta.service`, `pauta-backup.{service,timer}`, `pauta-backup-nas.service` (copies of `deploy/`), sandboxed: own user, read-only system, no `/home`, no other drives, writes only to the state and backup dirs |
 | Deploys | `/usr/local/sbin/pauta-deploy` (copy of `deploy/pauta-deploy`), log in `/opt/pauta/deploy.log` |
@@ -145,7 +146,10 @@ database. If one ever isn't, restore the matching file from `/var/backups/pauta/
 
 https://acc.pauta.cc is a second copy of Pauta on du7 (unit `pauta-acc`, `127.0.0.1:8089`,
 user `pauta-acc`, demo data, its own accounts). It takes builds of any branch before they are
-merged or released; decision 9 says why and what that exposes.
+merged or released; decision 9 says why and what that exposes. https://dev.pauta.cc is a
+second, identical copy (unit and user `pauta-dev`, `127.0.0.1:8091`, its own data and
+accounts) for a branch that stays on a server for weeks; everything below holds for it
+with `dev` in place of `acc` (`-f environment=dev`, `make dev`).
 
 ```
 gh workflow run deploy-branch.yml -f ref=feat/meta-connect     # or Actions → Deploy branch to acceptance
@@ -173,8 +177,8 @@ acceptance's own: if a branch's schema change breaks the build before, restore t
 `/var/lib/pauta-acc/pauta.db` as `pauta-acc`, start it).
 
 **Setting it up** (re-runnable; it never starts, restarts or reads into acceptance's state):
-from a fresh copy of `deploy/` on du7, `sudo deploy/provision-branch-env.sh acc`. A changed
-unit file takes effect at the next deploy or `sudo systemctl restart pauta-acc`. It installs
+from a fresh copy of `deploy/` on du7, `sudo deploy/provision-branch-env.sh acc` (or `dev`). A
+changed unit file takes effect at the next deploy or `sudo systemctl restart pauta-acc`. It installs
 `pauta-deploy-branch`, the sudo rule `/etc/sudoers.d/gh-runner-pauta-branch`, the
 `pauta-acc` user and unit (`deploy/pauta-acc.service`; settings for one environment, like the
 Meta app, stay in drop-ins under `pauta-acc.service.d/`), `/var/backups/pauta-acc`, and the
@@ -192,6 +196,18 @@ A portfolio connected there is a system user of the test app: the token files
 mean something to that app, so switching apps means deleting them and connecting again.
 Check: `curl -s 127.0.0.1:8089/metrics` shows `"meta": {"enabled": true, …}` after
 `sudo systemctl restart pauta-acc`.
+
+**Acceptance's publishing app** (Publicações, beta, `docs/publishing-spec.md`): its own Meta
+app, **Pauta Publicações (acc)** (App ID `29400025989594205`, login configuration
+`1692317655580950`, callback `https://acc.pauta.cc/api/instagram/callback`), never the ads
+app. The ids are the drop-in `/etc/systemd/system/pauta-acc.service.d/instagram.conf`
+(`Environment=PAUTA_IG_APP_ID=…` and `PAUTA_IG_CONFIG_ID=…`); its App Secret is
+`/var/lib/pauta-acc/pauta.db.ig-secret` (owner `pauta-acc`, mode 600), rendered from the
+1Password item "pauta-acc instagram app secret" (Du7 Tech) and pushed, never typed or
+committed. The connections' tokens (one per portfolio) are
+`/var/lib/pauta-acc/pauta.db.ig-tokens` and the posts'
+images `/var/lib/pauta-acc/pauta.db.media/`. Without the drop-in or the secret the module
+is off. Check: the journal says `publisher_started` after a restart. Production has neither.
 
 **Another environment** (`dev`): a line in `env_config` in `pauta-deploy-branch` (its port),
 `deploy/pauta-dev.service`, a Caddy block, `dev` in the workflow's `environment` choices, then
@@ -250,7 +266,8 @@ In this order it: checks every file it will install is there; makes the user `pa
 puts the owner in the `pauta` group; refuses, before anything is stopped or copied, if
 `/var/lib/pauta` or `/var/backups/pauta` already hold anything while `~/.local/share/pauta`
 still has a database; stops `pauta` and the backup timer; copies `~/.local/share/pauta` (the DB, the session key,
-the Meta secret and tokens, the OneDrive token, the thumbnails) and `~/backups/pauta` with
+the Meta secret and tokens, the OneDrive token, the push key, the Instagram secret, tokens
+and media, the thumbnails) and `~/backups/pauta` with
 modes and times kept, compares each copy with its original byte for byte, and hands the
 copies to `pauta`; renames the old folders to `~/.local/share/pauta.moved-YYYYMMDD` and
 `~/backups/pauta.moved-YYYYMMDD`; installs the units, `pauta-deploy` and `pauta-cli`; makes
