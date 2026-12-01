@@ -1,7 +1,8 @@
-"""pauta serve | migrate | invite | move-link | users | backup | demo | onedrive | meta | usage
+"""pauta serve | migrate | import-sqlite | invite | move-link | users | backup | demo | onedrive
+| meta | usage
 
-Every command but `migrate` runs as the system scope of one tenant (--tenant, 1 while there
-is one). The database is PAUTA_DB (scope.Database.from_env).
+Every command but `migrate` and `import-sqlite` runs as the system scope of one tenant
+(--tenant, 1 while there is one). The database is PAUTA_DB (scope.Database.from_env).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, obs, schema, sync, usage
+from . import __version__, importer, obs, schema, sync, usage
 from .auth import MOVE_LINK_DAYS, Auth
 from .db import Store
 from .instagram import Instagram
@@ -88,6 +89,20 @@ def cmd_migrate(args) -> None:
     print(
         f"database {database.environment} migrated"
         + (f", tenant {args.tenant} made" if new else "")
+    )
+
+
+def cmd_import_sqlite(args) -> None:
+    """Release 1.19's SQLite file into an empty database as tenant 1 (the cut-over). The file
+    stays as it is; so do the files beside it."""
+    database = Database.from_env()
+    try:
+        counts = importer.import_sqlite(Path(args.file), database, args.host)
+    except (importer.Refused, importer.Mismatch) as e:
+        sys.exit(f"pauta import-sqlite: {e}; nothing was imported")
+    print(
+        f"database {database.environment}: {sum(counts.values())} rows in {len(counts)} tables, "
+        f"compared and committed, tenant {importer.TENANT} on {', '.join(args.host)}"
     )
 
 
@@ -417,6 +432,10 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("migrate", help="bring the database to this release's layout")
     s.add_argument("--host", action="append", default=[], help="make the tenant, on this address")
     s.set_defaults(fn=cmd_migrate)
+    s = sub.add_parser("import-sqlite", help="the SQLite file of 1.19 into an empty database")
+    s.add_argument("file", help="the pauta.db the running release has just closed")
+    s.add_argument("--host", action="append", required=True, help="tenant 1's address")
+    s.set_defaults(fn=cmd_import_sqlite)
     s = sub.add_parser("invite", help="make an invite link (the first one makes the admin)")
     s.add_argument("--admin", action="store_true")
     s.add_argument("--uses", type=int, default=1)
@@ -455,7 +474,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--days", type=int, default=sync.HOURLY_DAYS, help="days back to sync")
     s.set_defaults(fn=cmd_meta)
     args = p.parse_args(argv)
-    if args.fn is cmd_migrate:
+    if args.fn in (cmd_migrate, cmd_import_sqlite):
         return args.fn(args)
     with acting(Scope(args.tenant, role="system")):
         args.fn(args)
