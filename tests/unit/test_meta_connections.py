@@ -44,7 +44,7 @@ def legacy_doc(**over) -> dict:
 
 def build(store, fake_meta) -> Meta:
     return Meta(
-        store.path,
+        store.paths,
         app_id=APP_ID,
         config_id=CONFIG_ID,
         graph=fake_meta.graph,
@@ -65,14 +65,14 @@ def connect_two(meta, fake, first=7, second=8):
 
 
 def test_the_old_single_file_moves_to_its_business(store, fake_meta):
-    secret(store.path)
-    old = store.path.with_name("pauta.db.meta-token")
+    secret(store.paths)
+    old = store.paths.of("meta-token")
     old.write_text(json.dumps(legacy_doc()))
     old.chmod(0o600)
     changes = []
     meta = build(store, fake_meta)
     meta.on_change = changes.append
-    new = store.path.with_name(f"pauta.db.meta-token.{ACC}")
+    new = store.paths.of(f"meta-token.{ACC}")
     assert new.exists() and not old.exists()
     assert stat.S_IMODE(os.stat(new).st_mode) == 0o600
     assert json.loads(new.read_text())["access_token"] == "EAAold"
@@ -96,8 +96,8 @@ def test_the_old_single_file_moves_to_its_business(store, fake_meta):
 
 
 def test_the_old_file_without_a_business_waits_for_a_reconnect(store, fake_meta):
-    secret(store.path)
-    old = store.path.with_name("pauta.db.meta-token")
+    secret(store.paths)
+    old = store.paths.of("meta-token")
     old.write_text(json.dumps(legacy_doc(business_id="", business_name="Pauta (sistema)")))
     meta = build(store, fake_meta)
     assert not old.exists() and meta.token_file(LEGACY).exists()
@@ -121,8 +121,8 @@ def test_an_unreadable_old_file_is_moved_aside_with_a_warning(store, fake_meta, 
     say) used to stay put, tried again at every start: it goes to `.legacy` with a
     warning, is not a connection, and the next start is quiet."""
     caplog.set_level(logging.INFO, logger="pauta")
-    secret(store.path)
-    old = store.path.with_name("pauta.db.meta-token")
+    secret(store.paths)
+    old = store.paths.of("meta-token")
     old.write_text("{not json")
     meta = build(store, fake_meta)
     assert not old.exists() and meta.token_file(LEGACY).read_text() == "{not json"
@@ -142,20 +142,20 @@ def test_an_unreadable_old_file_is_moved_aside_with_a_warning(store, fake_meta, 
 
 
 def test_a_newer_per_business_file_wins_over_the_old_one(store, fake_meta):
-    secret(store.path)
+    secret(store.paths)
     meta = build(store, fake_meta)
     connect(meta, fake_meta)  # BUSINESS, the fake's live token
-    store.path.with_name("pauta.db.meta-token").write_text(
+    store.paths.of("meta-token").write_text(
         json.dumps(legacy_doc(business_id=BUSINESS, access_token="EAAstale"))
     )
     again = build(store, fake_meta)
-    assert not store.path.with_name("pauta.db.meta-token").exists()
+    assert not store.paths.of("meta-token").exists()
     assert json.loads(again.token_file(BUSINESS).read_text())["access_token"] == fake_meta.token
     assert len(again.connections()) == 1
     # odd files next to the database are not connections
-    store.path.with_name("pauta.db.meta-token.abc").write_text("{}")
-    store.path.with_name("pauta.db.meta-token.123.tmp").write_text("{}")
-    store.path.with_name("pauta.db.meta-token.77").write_text("not json")
+    store.paths.of("meta-token.abc").write_text("{}")
+    store.paths.of("meta-token.123.tmp").write_text("{}")
+    store.paths.of("meta-token.77").write_text("not json")
     assert [c["business_id"] for c in again.connections()] == [BUSINESS]
 
 

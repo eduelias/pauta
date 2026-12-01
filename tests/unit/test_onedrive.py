@@ -13,7 +13,7 @@ from pauta.onedrive import APP_SCOPES, DRIVE_SCOPES, DriveError, OneDrive, safe_
 
 
 def make(store, fake, **kw):
-    return OneDrive(store.path, client_id=CLIENT, graph=fake.graph, login=fake.login, **kw)
+    return OneDrive(store.paths, client_id=CLIENT, graph=fake.graph, login=fake.login, **kw)
 
 
 @pytest.fixture()
@@ -41,7 +41,7 @@ def test_safe_names():
 
 
 def test_off_without_a_client_id(store):
-    d = OneDrive(store.path)
+    d = OneDrive(store.paths)
     assert not d.enabled and not d.connected
     assert d.status() == {**d.status(), "enabled": False, "connected": False}
     with pytest.raises(DriveError) as e:
@@ -56,11 +56,11 @@ def test_from_env(store, monkeypatch):
     monkeypatch.setenv("PAUTA_ONEDRIVE_CLIENT_ID", CLIENT)
     monkeypatch.setenv("PAUTA_ONEDRIVE_ROOT", "/Clientes//Pauta/")
     monkeypatch.setenv("PAUTA_UPLOAD_MAX_MB", "50")
-    d = OneDrive.from_env(store.path)
+    d = OneDrive.from_env(store.paths)
     assert d.enabled and d.root == "Clientes/Pauta" and d.max_bytes == 50 * 2**20
     assert d.scopes == DRIVE_SCOPES and d.status()["folder"] == "/Clientes/Pauta"
     monkeypatch.setenv("PAUTA_UPLOAD_MAX_MB", "lots")
-    assert OneDrive.from_env(store.path).max_bytes == 200 * 2**20
+    assert OneDrive.from_env(store.paths).max_bytes == 200 * 2**20
 
 
 def test_device_code_flow(store, fake):
@@ -99,7 +99,7 @@ def test_slow_down_backs_off(store, fake, monkeypatch):
 
 
 def test_devicecode_refused(store, fake):
-    d = OneDrive(store.path, client_id="someone-else", graph=fake.graph, login=fake.login)
+    d = OneDrive(store.paths, client_id="someone-else", graph=fake.graph, login=fake.login)
     with pytest.raises(DriveError):
         d.start_connect()
 
@@ -236,7 +236,7 @@ def test_graph_down_or_unreachable(drive, fake, store):
     assert e.value.status == 502
     st = drive.status(quota=True)
     assert st["connected"] and "quota" not in st and st["error"]
-    gone = OneDrive(store.path, client_id=CLIENT, graph="http://127.0.0.1:9", login=fake.login)
+    gone = OneDrive(store.paths, client_id=CLIENT, graph="http://127.0.0.1:9", login=fake.login)
     with pytest.raises(DriveError) as e:
         gone.download_url("x")
     assert e.value.status == 502

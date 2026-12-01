@@ -4,6 +4,7 @@ committed; or nothing arrives at all."""
 
 import collections
 import hashlib
+import os
 import sqlite3
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 
 from pauta import cli, importer, schema
 from pauta.db import Store
+from pauta.paths import Paths
 from pauta.scope import Database, Scope, acting
 
 LAYOUT = Path(__file__).parents[1] / "sqlite_18.sql"
@@ -239,7 +241,7 @@ def test_every_row_arrives_with_its_id(sqlite_file, empty_database, tmp_path):
 
     # and the app reads it, as tenant 1's staff
     with acting(Scope(1, account=1, role="staff")):
-        store = Store(empty_database, tmp_path / "files")
+        store = Store(empty_database, Paths(tmp_path / "files"))
         assert [c["name"] for c in store.clients()] == ["Acao", "Ótica Ação", "Padaria"]
         assert [(m["name"], m["is_admin"]) for m in store.members()][:1] == [("Edu", 1)]
         assert store.request(10)["budget"] == 1500.5
@@ -330,12 +332,16 @@ def test_compare_finds_any_change(sqlite_file, empty_database, change, table):
     sq.close()
 
 
-def test_the_command(sqlite_file, empty_database, monkeypatch, capsys):
+def test_the_command(sqlite_file, empty_database, monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(Database, "from_env", classmethod(lambda cls: empty_database))
+    monkeypatch.setenv("PAUTA_STATE_DIR", str(tmp_path / "service"))
+    side_files(sqlite_file)
     cli.main(["import-sqlite", str(sqlite_file), "--host", "app.pauta.cc"])
     out = capsys.readouterr().out
     assert f"{sum(COUNTS.values())} rows in {len(COUNTS)} tables" in out
     assert "tenant 1 on app.pauta.cc" in out
+    assert f"files in {tmp_path / 'service'}" in out
+    assert Paths(tmp_path / "service").meta_secret.read_text() == SIDE["meta-secret"]
     with pytest.raises(SystemExit, match="already has tenant 1"):
         cli.main(["import-sqlite", str(sqlite_file), "--host", "app.pauta.cc"])
     with system(empty_database) as conn:
@@ -355,6 +361,95 @@ def test_a_file_that_is_not_pautas_is_refused(tmp_path, empty_database, make):
     with pytest.raises(importer.Refused, match="not Pauta's SQLite file"):
         importer.import_sqlite(tmp_path / "other.db", empty_database, HOSTS)
     assert nothing_there(empty_database)
+
+
+SIDE = {  # what release 1.19 keeps beside pauta.db: the environment's...
+    "session-key": "s" * 43,
+    "push-key": "-----BEGIN PRIVATE KEY-----",
+    "meta-secret": "meta app secret",
+    "ig-secret": "ig app secret",
+    # ...and the team's
+    "onedrive-token": '{"refresh_token": "rt"}',
+    "meta-token.300000000000003": '{"access_token": "EAA"}',
+    "meta-token.legacy": '{"access_token": "EAAold"}',
+    "ig-tokens": '{"biz-1": {"token": "IG"}}',
+}
+
+
+def side_files(db: Path) -> None:
+    for name, text in SIDE.items():
+        Path(f"{db}.{name}").write_text(text)
+    Path(f"{db}.onedrive-token.tmp").write_text("half written")  # a write a stop cut short
+    for folder, name in (("media", "abc.jpg"), ("thumbs", "7.d1.jpeg")):
+        Path(f"{db}.{folder}").mkdir()
+        Path(f"{db}.{folder}/{name}").write_bytes(b"\xff\xd8" + name.encode())
+
+
+def files_in(folder: Path) -> list[str]:
+    return sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
+
+
+def test_the_files_beside_it_move_to_the_environment_and_tenant_1(
+    sqlite_file, empty_database, tmp_path
+):
+    side_files(sqlite_file)
+    before = files_in(tmp_path)
+    state = tmp_path / "state"
+    importer.import_sqlite(sqlite_file, empty_database, HOSTS, state)
+
+    to = Paths(state)
+    for name, text in SIDE.items():
+        assert to.of(name).read_text() == text, name
+    assert (to.media / "abc.jpg").read_bytes() == b"\xff\xd8abc.jpg"
+    assert (to.thumbs / "7.d1.jpeg").read_bytes() == b"\xff\xd87.d1.jpeg"
+    assert files_in(state) == sorted(
+        [
+            *(str(to.of(n).relative_to(state)) for n in SIDE),
+            "t1/media/abc.jpg",
+            "t1/thumbs/7.d1.jpeg",
+        ]
+    )  # not the half-written one
+    # the old names stay, for a rollback to the SQLite release: the same files, not copies
+    assert [f for f in files_in(tmp_path) if not f.startswith("state/")] == before
+    assert to.session_key.stat().st_ino == Path(f"{sqlite_file}.session-key").stat().st_ino
+
+
+def test_a_file_already_in_its_new_place_stops_the_import_before_anything(
+    sqlite_file, empty_database, tmp_path
+):
+    side_files(sqlite_file)
+    state = tmp_path / "state"
+    Paths(state).onedrive_token.write_text("someone else's")
+    with pytest.raises(importer.Refused, match="t1/onedrive-token is there already"):
+        importer.import_sqlite(sqlite_file, empty_database, HOSTS, state)
+    assert nothing_there(empty_database)
+    assert files_in(state) == ["t1/onedrive-token"]
+
+
+def test_an_import_that_fails_leaves_no_file_behind(
+    sqlite_file, empty_database, tmp_path, monkeypatch
+):
+    side_files(sqlite_file)
+    state = tmp_path / "state"
+    link = os.link
+
+    def full_disk(src, dst, **kw):
+        if "thumbs" in str(dst):
+            raise OSError(28, "No space left on device")
+        link(src, dst, **kw)
+
+    monkeypatch.setattr(importer.os, "link", full_disk)
+    with pytest.raises(OSError, match="No space"):
+        importer.import_sqlite(sqlite_file, empty_database, HOSTS, state)
+    assert nothing_there(empty_database)
+    assert files_in(state) == []
+    assert Path(f"{sqlite_file}.thumbs/7.d1.jpeg").exists()  # the old ones untouched
+
+
+def test_the_files_go_to_the_folder_beside_it_by_default(sqlite_file, empty_database):
+    side_files(sqlite_file)
+    importer.import_sqlite(sqlite_file, empty_database, HOSTS)
+    assert Paths(sqlite_file.parent).meta_secret.read_text() == SIDE["meta-secret"]
 
 
 def test_rows_still_in_the_write_ahead_log_arrive(sqlite_file, empty_database):

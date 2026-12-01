@@ -7,7 +7,8 @@ of the team's data passes through Apple's, Google's or Mozilla's push services, 
 is no message encryption to get right here: the one piece of crypto is the signature that
 tells the push service who is sending (VAPID, RFC 8292), made by `cryptography`.
 
-The signing key is a file next to the database, like the session key and never in it. A
+The signing key is a file of the state directory (paths.py), like the session key, never in
+the database. A
 device's subscription is tied to that key: without the file every device has to switch
 notifications on again (the page does that by itself the next time it opens).
 
@@ -25,7 +26,6 @@ import os
 import re
 import threading
 import time
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -94,7 +94,7 @@ class Push:
         # who a push service may write to about this sender: the app's own address
         self.contact = contact or "https://pauta.cc"
         self.services, self.scheme = services, scheme  # the tests' fake is http on localhost
-        self.key_file = Path(f"{store.path}.push-key")
+        self.key_file = store.paths.push_key
         self._key: ec.EllipticCurvePrivateKey | None = None
         self._lock = threading.Lock()
 

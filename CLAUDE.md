@@ -29,9 +29,9 @@ Concluído. UI is Brazilian Portuguese; code, comments and docs are English.
   first and the old one after; each ceremony uses the domain its page is on, and a one-time
   link (`#/mudar/<token>`) gives a signed-in account a passkey on the new one.
 - `src/pauta/onedrive.py`: request files live in one OneDrive through Microsoft Graph (stdlib
-  `urllib`, no SDK). Device code sign-in, no client secret; the refresh token is a file next
-  to the DB. Uploads stream through in 5 MiB chunks; downloads are redirects to Graph's
-  short-lived links. The `file` table keeps ids and names only. Tests use the fake Graph in
+  `urllib`, no SDK). Device code sign-in, no client secret; the refresh token is a file in
+  the tenant's folder of the state directory (`src/pauta/paths.py`). Uploads stream through
+  in 5 MiB chunks; downloads are redirects to Graph's short-lived links. The `file` table keeps ids and names only. Tests use the fake Graph in
   `tests/fakegraph.py`; never call the real one.
 - `src/pauta/obs.py`: JSON request logs (route patterns, never raw paths, bodies or personal
   data) and the numbers behind `GET /metrics` (loopback only, for du7's watchdog).
@@ -41,7 +41,8 @@ Concluído. UI is Brazilian Portuguese; code, comments and docs are English.
   person signed in, so nothing of the team's data goes through a push service and the only
   crypto is the VAPID signature (`cryptography`, which `webauthn` already brings). The
   `Store` calls `on_news` after a new request, a status change or a comment; the signing key
-  is a file next to the DB; a device's address is only called on a known push service.
+  is a file of the state directory; a device's address is only called on a known push
+  service.
   Tests use `tests/fakepush.py`; never call a real one.
 - `src/pauta/usage.py`: the usage log (decision 11): the fixed table of events and prop keys,
   the cleaning `POST /api/usage` (`routes/usage.py`, a quiet route) applies to the client's

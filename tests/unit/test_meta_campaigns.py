@@ -26,6 +26,7 @@ from pauta.meta import (
     local_today,
     results_of,
 )
+from pauta.paths import Paths
 
 
 @pytest.fixture()
@@ -293,7 +294,7 @@ def test_errors_map_like_the_other_reads(linked, fake_meta):
     with pytest.raises(MetaError) as e:
         linked.campaigns("222")
     assert e.value.status == 502
-    off = Meta(linked.secret_file.parent / "other.db")
+    off = Meta(Paths(linked.secret_file.parent / "other"))
     with pytest.raises(MetaError) as e:
         off.campaigns("111")
     assert e.value.status == 409

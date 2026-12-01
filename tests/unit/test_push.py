@@ -26,7 +26,7 @@ def test_the_key_is_made_once_and_kept_private_next_to_the_database(store):
     push = Push(store)
     assert not push.key_file.exists()  # nothing until someone asks for notifications
     key = push.public_key
-    assert push.key_file.name == "pauta.db.push-key"
+    assert push.key_file.name == "push-key"
     assert stat.S_IMODE(push.key_file.stat().st_mode) == 0o600
     point = unb64(key)
     assert len(point) == 65 and point[0] == 4  # an uncompressed P-256 point

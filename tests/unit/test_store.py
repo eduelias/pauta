@@ -71,7 +71,7 @@ def test_reopening_keeps_data_and_edited_lists(store):
     s1 = store
     s1.save_client({"name": "Kept"})
     s1.set_options("kind", ["Só isso"])
-    s2 = Store(store.database, store.path)  # a restart
+    s2 = Store(store.database, store.paths)  # a restart
     s2.seed()
     assert [c["name"] for c in s2.clients()] == ["Kept"]
     assert s2.options()["kind"] == ["Só isso"]  # defaults are only seeded once

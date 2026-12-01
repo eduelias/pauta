@@ -6,8 +6,8 @@ access to that OneDrive: a download is a redirect to a short-lived link Graph ha
 
 Signing in uses the device code flow: an admin clicks "Conectar", Pauta shows a short code,
 the owner of the OneDrive types it at microsoft.com/link and approves. There is no client
-secret and no redirect URL. The refresh token lives in a file next to the database (like the
-session key), never in it, so the nightly backups can't be turned into OneDrive access.
+secret and no redirect URL. The refresh token lives in a file in the tenant's folder (paths.py),
+never in the database, so the nightly backups can't be turned into OneDrive access.
 
 Configuration (environment):
   PAUTA_ONEDRIVE_CLIENT_ID   the app registration's client id; unset turns files off
@@ -29,9 +29,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
 from . import obs
+from .paths import Paths
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 LOGIN = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
@@ -89,7 +89,7 @@ def _limit_mb() -> int:
 class OneDrive:
     def __init__(
         self,
-        db_path: Path,
+        paths: Paths,
         client_id: str = "",
         root: str = "",
         graph: str = GRAPH,
@@ -105,7 +105,7 @@ class OneDrive:
         self.max_bytes = (max_mb or _limit_mb()) * 1024 * 1024
         self.chunk = chunk
         self.whole = whole
-        self.token_file = Path(f"{db_path}.onedrive-token")
+        self.token_file = paths.onedrive_token
         self._lock = threading.Lock()
         self._access: tuple[str, float] | None = None  # token, expiry
         self._pending: dict | None = None  # the device code flow in progress
@@ -113,9 +113,9 @@ class OneDrive:
         self.error = ""  # why the connection stopped working, until reconnected
 
     @classmethod
-    def from_env(cls, db_path: Path) -> OneDrive:
+    def from_env(cls, paths: Paths) -> OneDrive:
         return cls(
-            db_path,
+            paths,
             client_id=os.environ.get("PAUTA_ONEDRIVE_CLIENT_ID", ""),
             root=os.environ.get("PAUTA_ONEDRIVE_ROOT", ""),
         )

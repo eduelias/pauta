@@ -114,9 +114,9 @@ def make_handler(
     runs it as that tenant's system scope (cli.py, the tests' fixtures)."""
     limiter = limiter or RateLimiter()
     metrics = metrics or obs.Metrics()
-    drive = drive or OneDrive.from_env(store.path)
-    meta = meta or Meta.from_env(store.path)
-    ig = ig or Instagram.from_env(store.path)  # Publicações: off without its app id and secret
+    drive = drive or OneDrive.from_env(store.paths)
+    meta = meta or Meta.from_env(store.paths)
+    ig = ig or Instagram.from_env(store.paths)  # Publicações: off without its app id and secret
     push = push or Push(store, contact=auth.home or "")
     store.on_news = push.tell_others  # a new request, a status, a comment: the others' devices
     meta.on_read = store.sync_meta_accounts  # each real read keeps the account rows current

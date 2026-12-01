@@ -9,9 +9,10 @@ Story, a caption, for one of those accounts and the client it is assigned to. It
 only while its account is connected and still that client's (`why_not`).
 Its `kind` says where it goes: `feed` (a JPEG), `story` (a JPEG or a video) or `reel` (a
 video). Instagram's API has no scheduling: Pauta keeps the post and publishes it when it is
-due. Instagram fetches the file itself from a public address, so each lives under
-`<db>.media/<token>.<jpg|mp4|mov>` and is served at `/api/media/<token>.<ext>`: unguessable,
-and gone with its post (a video goes as soon as it is published: it is large).
+due. Instagram fetches the file itself from a public address, so each lives under the
+tenant's `media/<token>.<jpg|mp4|mov>` (paths.py) and is served at
+`/api/media/<token>.<ext>`: unguessable, and gone with its post (a video goes as soon as it
+is published: it is large).
 
 Publishing is three calls (a container, wait until ready, publish). A post is claimed
 (`publishing`) before the first, so two taps or a tap and the scheduler never post twice. A
@@ -236,7 +237,7 @@ class Posts:
 
     def __init__(self, store: Store):
         self.store = store
-        self.media_dir = Path(f"{store.path}.media")
+        self.media_dir = store.paths.media
 
     # ---- images ---------------------------------------------------------------------------
 

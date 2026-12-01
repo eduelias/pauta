@@ -14,15 +14,15 @@ portfolio**, keyed by the business id `/me` reports (`client_business_id`; the s
 own id when Meta doesn't say). Every read is the union over connections, each account tagged
 with its `business_id`; a revoked token (Graph error 190) marks only its connection.
 
-Token files, one per business, next to the database (like the OneDrive token), never in it,
-so backups and the export can't be turned into Meta access:
+Token files, one per business, in the tenant's folder (paths.py, like the OneDrive token),
+never in the database, so backups and the export can't be turned into Meta access:
 
-  <db>.meta-token.<business_id>   {"access_token", "business_id", "business_name",
-                                   "connected_at", "by", "state", "error"}, mode 600
-  <db>.meta-token                 the single file releases before this one wrote: moved to
-                                  the per-business name when `Meta` is built. One without a
-                                  business id becomes <db>.meta-token.legacy, listed with a
-                                  "reconecte" state and never read
+  t1/meta-token.<business_id>   {"access_token", "business_id", "business_name",
+                                 "connected_at", "by", "state", "error"}, mode 600
+  t1/meta-token                 the single file releases before v10 wrote: moved to the
+                                per-business name when `Meta` is built. One without a
+                                business id becomes meta-token.legacy, listed with a
+                                "reconecte" state and never read
 
 `Meta` owns these files and knows no SQLite: `connections()` lists them (business_id, name,
 connected_at, by, state, error). The database mirrors them in `meta_connection` (plus
@@ -66,11 +66,11 @@ Configuration:
                          <first origin>/api/meta/callback, which must be listed in the
                          configuration's valid OAuth redirect URIs. Unset (local dev):
                          http://localhost:8088/api/meta/callback
-  <db>.meta-secret       a file next to the database holding the app secret, one line,
-                         mode 600 (e.g. /var/lib/pauta/pauta.db.meta-secret). Never in the
+  meta-secret            a file of the state directory holding the app secret, one line,
+                         mode 600 (e.g. /var/lib/pauta/meta-secret, paths.py). Never in the
                          environment, the database, the logs or an answer. Missing or empty
                          turns Meta off
-  <db>.meta-token.<id>   written by Pauta per connected portfolio (mode 600)
+  t1/meta-token.<id>     written by Pauta per connected portfolio (mode 600)
   PAUTA_META_SYNC        "off" keeps the in-process sync scheduler from starting (the CLI's
                          `pauta meta sync` still works); anything else, or unset, runs it
 """
@@ -98,6 +98,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import obs, scope
+from .paths import Paths
 
 VERSION = "v26.0"
 GRAPH = f"https://graph.facebook.com/{VERSION}"
@@ -324,7 +325,7 @@ def together(calls: list[Callable[[], object]]) -> list:
 class Meta:
     def __init__(
         self,
-        db_path: Path,
+        paths: Paths,
         app_id: str = "",
         config_id: str = "",
         redirect_uri: str = DEV_REDIRECT,
@@ -336,8 +337,8 @@ class Meta:
         self.redirect_uri = redirect_uri
         self.graph = graph.rstrip("/")
         self.dialog = dialog
-        self.secret_file = Path(f"{db_path}.meta-secret")
-        self.legacy_file = Path(f"{db_path}.meta-token")  # the single file of releases < v10
+        self.secret_file = paths.meta_secret
+        self.legacy_file = paths.meta_token  # the single file of releases < v10
         self._lock = threading.Lock()
         # state -> (account, business being re-logged into or None, expiry)
         self._states: dict[str, tuple[int | None, str | None, float]] = {}
@@ -377,11 +378,11 @@ class Meta:
         self._migrate()
 
     @classmethod
-    def from_env(cls, db_path: Path) -> Meta:
+    def from_env(cls, paths: Paths) -> Meta:
         origins = [o.strip() for o in os.environ.get("PAUTA_ORIGIN", "").split(",") if o.strip()]
         redirect = f"{origins[0].rstrip('/')}/api/meta/callback" if origins else DEV_REDIRECT
         return cls(
-            db_path,
+            paths,
             app_id=os.environ.get("PAUTA_META_APP_ID", ""),
             config_id=os.environ.get("PAUTA_META_CONFIG_ID", ""),
             redirect_uri=redirect,
@@ -428,7 +429,7 @@ class Meta:
         return True
 
     def _migrate(self) -> None:
-        """The single `<db>.meta-token` of earlier releases becomes a per-business file (the
+        """The single `meta-token` of earlier releases becomes a per-business file (the
         same bytes, so the mode stays 600). One without a business id can't be placed:
         it is kept as `.legacy`, shown as "reconecte" and never read. One that isn't a
         token document at all (unreadable JSON, say) is moved aside the same way, with a

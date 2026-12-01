@@ -6,20 +6,24 @@ identity counters set past them, then every table read back and compared with th
 count and checksum. Any refusal or difference rolls all of it back. The file is opened read-only
 and stays as it is: a rollback to the SQLite release reads it.
 
-The files beside the database (tokens, keys, Publicações' media, the thumbnail cache) stay where
-they are, named after the same `state/pauta.db`: the Postgres release finds them there, and so
-does a rolled-back one.
+The files beside it (`pauta.db.<name>`: keys, secrets, tokens, Publicações' media, the
+thumbnail cache) get their places in paths.py's layout as the last step before the commit. They
+are hard links, not copies: the old names stay, so a rollback to the SQLite release finds its
+files, and nothing takes twice the room. A place already taken refuses the import; a failure
+removes the new names again.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
+import shutil
 import sqlite3
 from pathlib import Path
 
 import psycopg
 
-from . import schema
+from . import paths, schema
 from .scope import Database
 
 SQLITE_LAYOUT = "18"  # meta's `schema` in the last SQLite release (1.19)
@@ -47,8 +51,11 @@ class Mismatch(Exception):
     """A table read back differs from the file: nothing was kept."""
 
 
-def import_sqlite(path: Path, database: Database, hosts: list[str]) -> dict[str, int]:
-    """Copy the file at `path` into `database` as tenant 1 on `hosts`. The rows per table."""
+def import_sqlite(
+    path: Path, database: Database, hosts: list[str], state: Path | None = None
+) -> dict[str, int]:
+    """Copy the file at `path` into `database` as tenant 1 on `hosts`, and the files beside it
+    into the state directory `state` (the file's own folder by default). The rows per table."""
     path = Path(path)
     if not path.is_file():
         raise Refused(f"no SQLite file at {path}")
@@ -59,6 +66,7 @@ def import_sqlite(path: Path, database: Database, hosts: list[str]) -> dict[str,
             schema.migrate(conn, app=database.app_login)
             if row := conn.execute("SELECT min(id) FROM control.tenant").fetchone()[0]:
                 raise Refused(f"database {database.environment} already has tenant {row}")
+            moves = _side_files(path, paths.Paths(state or path.parent, TENANT))
             schema.add_tenant(conn, TENANT, app=database.app_login)
             _known(conn, tables)
             _same_name(sq, conn)
@@ -68,9 +76,48 @@ def import_sqlite(path: Path, database: Database, hosts: list[str]) -> dict[str,
                     (host.lower(), TENANT),
                 )
             _copy(sq, conn, tables)
-            return compare(sq, conn)
+            counts = compare(sq, conn)
+            _link(moves)
+            return counts
     finally:
         sq.close()
+
+
+def _side_files(path: Path, to: paths.Paths) -> list[tuple[Path, Path]]:
+    """The files release 1.19 keeps beside `path`, each with its place in the layout. A write
+    a stop cut short (`.tmp`) stays behind; a place already taken refuses the import."""
+    prefix = f"{path.name}."
+    moves = []
+    for old in sorted(path.parent.iterdir()):
+        name = old.name.removeprefix(prefix)
+        if name == old.name or name.endswith(".tmp"):
+            continue
+        if name not in paths.ENVIRONMENT and name.split(".")[0] not in paths.TENANT:
+            continue
+        new = to.of(name)
+        if new.exists():
+            raise Refused(f"{new.relative_to(to.state)} is there already: move it away first")
+        moves.append((old, new))
+    return moves
+
+
+def _link(moves: list[tuple[Path, Path]]) -> None:
+    """Each file under its new name too (a folder: each file in it). All of them, or none."""
+    made = []
+    try:
+        for old, new in moves:
+            made.append(new)
+            if old.is_dir():
+                shutil.copytree(old, new, copy_function=os.link)
+            else:
+                os.link(old, new)
+    except BaseException:
+        for new in made:
+            if new.is_dir():
+                shutil.rmtree(new)
+            else:
+                new.unlink(missing_ok=True)
+        raise
 
 
 def _columns(sq: sqlite3.Connection) -> dict[str, list[str]]:

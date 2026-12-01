@@ -4,7 +4,6 @@ import json
 import os
 import socket
 import time
-from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
@@ -33,14 +32,14 @@ def send_raw(base, data: bytes, wait: float = 5) -> bytes:
 
 
 def test_the_signing_key_is_not_in_the_database(store, auth):
-    key = f"{store.path}.session-key"
+    key = store.paths.session_key
     assert os.stat(key).st_mode & 0o777 == 0o600
     with store.db() as db:
         assert not db.execute("SELECT 1 FROM meta WHERE key='session_secret'").fetchone()
 
 
 def test_a_damaged_key_file_stops_the_app(store):
-    Path(f"{store.path}.session-key").write_text("short\n")
+    store.paths.session_key.write_text("short\n")
     with pytest.raises(RuntimeError, match="too short"):
         Auth(store, enabled=True)
 

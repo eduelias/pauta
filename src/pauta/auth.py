@@ -33,7 +33,6 @@ import secrets
 import threading
 import time
 import unicodedata
-from pathlib import Path
 from urllib.parse import urlparse
 
 from webauthn import (
@@ -97,9 +96,10 @@ def _fold(name: str) -> str:
 
 
 def load_secret(store: Store) -> bytes:
-    """The session-signing key lives next to the DB, never in it, so a copy of the DB (the
-    nightly backups) can't be used to sign in. Delete the file to sign everyone out."""
-    path = Path(f"{store.path}.session-key")
+    """The session-signing key is a file of the state directory (paths.py), never in the DB,
+    so a copy of the DB (the nightly backups) can't be used to sign in. Delete the file to sign
+    everyone out."""
+    path = store.paths.session_key
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:

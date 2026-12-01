@@ -21,31 +21,26 @@ from .db import Store
 from .instagram import Instagram
 from .meta import Meta, MetaError
 from .onedrive import DriveError, OneDrive
+from .paths import Paths
 from .publishing import Posts, Publisher
 from .scope import Database, Scope, acting
 
 
-def db_path() -> Path:
-    """What the files beside the data (tokens, keys, caches) are named after."""
-    state = os.environ.get("PAUTA_STATE_DIR")
-    return Path(state) / "pauta.db" if state else Path("state") / "pauta.db"
-
-
-def open_store() -> Store:
-    return Store(Database.from_env(), db_path())
+def open_store(tenant: int = 1) -> Store:
+    return Store(Database.from_env(), Paths.from_env(tenant))
 
 
 def cmd_serve(args) -> None:
     from .server import make_handler
 
-    store = open_store()
+    store = open_store(args.tenant)
     auth = Auth(store)
-    meta = Meta.from_env(store.path)
-    ig = Instagram.from_env(store.path)
+    meta = Meta.from_env(store.paths)
+    ig = Instagram.from_env(store.paths)
     handler = make_handler(store, auth, meta=meta, ig=ig)
     httpd = ThreadingHTTPServer((args.host, args.port), handler)
     mode = f"passkeys on {','.join(auth.rp_ids)}" if auth.enabled else "open (no accounts)"
-    where = f"database {store.database.environment}, files {store.path.parent}"
+    where = f"database {store.database.environment}, files {store.paths.state}"
     print(f"pauta on http://{args.host}:{args.port} ({mode}), {where}", flush=True)
     obs.setup_logging()
     obs.event("start", version=__version__, auth="passkeys" if auth.enabled else "open")
@@ -85,7 +80,7 @@ def cmd_migrate(args) -> None:
             )
     if new:
         with acting(Scope(args.tenant, role="system")):
-            Store(database, db_path()).seed()
+            Store(database, Paths.from_env(args.tenant)).seed()
     print(
         f"database {database.environment} migrated"
         + (f", tenant {args.tenant} made" if new else "")
@@ -94,20 +89,23 @@ def cmd_migrate(args) -> None:
 
 def cmd_import_sqlite(args) -> None:
     """Release 1.19's SQLite file into an empty database as tenant 1 (the cut-over). The file
-    stays as it is; so do the files beside it."""
+    stays as it is; the files beside it get their places in PAUTA_STATE_DIR (paths.py) as
+    second names, the old ones kept for a rollback."""
     database = Database.from_env()
+    state = Paths.from_env().state
     try:
-        counts = importer.import_sqlite(Path(args.file), database, args.host)
+        counts = importer.import_sqlite(Path(args.file), database, args.host, state)
     except (importer.Refused, importer.Mismatch) as e:
         sys.exit(f"pauta import-sqlite: {e}; nothing was imported")
     print(
         f"database {database.environment}: {sum(counts.values())} rows in {len(counts)} tables, "
-        f"compared and committed, tenant {importer.TENANT} on {', '.join(args.host)}"
+        f"compared and committed, tenant {importer.TENANT} on {', '.join(args.host)}, "
+        f"files in {state}"
     )
 
 
 def cmd_invite(args) -> None:
-    auth = Auth(open_store(), enabled=True)
+    auth = Auth(open_store(args.tenant), enabled=True)
     token, expires = auth.create_invite(admin=args.admin, uses=args.uses, days=args.days)
     until = time.strftime("%Y-%m-%d %H:%M", time.localtime(expires))
     who = "admin" if args.admin else "member"
@@ -118,7 +116,7 @@ def cmd_invite(args) -> None:
 def cmd_move_link(args) -> None:
     """A one-time link that gives an existing person a passkey on the home domain (the move
     in decision 4, or a lost phone). Send it to that person only."""
-    store = open_store()
+    store = open_store(args.tenant)
     who = str(args.who)
     found = [
         m for m in store.members() if str(m["id"]) == who or m["name"].casefold() == who.casefold()
@@ -135,7 +133,7 @@ def cmd_move_link(args) -> None:
 
 
 def cmd_users(args) -> None:
-    store = open_store()
+    store = open_store(args.tenant)
     for m in store.members():
         flags = ("admin " if m["is_admin"] else "") + ("disabled" if m["disabled"] else "")
         where = ",".join(m["domains"]) or "-"
@@ -146,7 +144,7 @@ def cmd_backup(args) -> None:
     """Prunes the usage log (decision 11: 90 days). The copy itself went with SQLite's backup
     call; pg_dump, with --dir, --copy-to and --keep-days, comes with stage 1's deploy step
     (docs/designs/2026-11-22_tenants-and-sellers.md). Until then it says so and fails."""
-    store = open_store()
+    store = open_store(args.tenant)
     pruned = store.prune_usage(usage.RETENTION_DAYS)
     if pruned:
         print(f"pruned {pruned} usage row(s) older than {usage.RETENTION_DAYS} days")
@@ -155,7 +153,7 @@ def cmd_backup(args) -> None:
 
 def cmd_demo(args) -> None:
     """Fill an empty database with made-up clients and requests, to see the app working."""
-    store = open_store()
+    store = open_store(args.tenant)
     if store.clients() and not args.force:
         sys.exit("the database already has clients; --force to add demo data anyway")
     today = date.today()
@@ -317,8 +315,8 @@ def cmd_demo(args) -> None:
 
 def cmd_onedrive(args) -> None:
     """status (account, folder, space), connect (the code flow, in the terminal) or
-    disconnect. Uses the same token file as the service, next to the database."""
-    drive = OneDrive.from_env(open_store().path)
+    disconnect. Uses the same token file as the service (paths.py)."""
+    drive = OneDrive.from_env(open_store(args.tenant).paths)
     if not drive.enabled:
         sys.exit("PAUTA_ONEDRIVE_CLIENT_ID is not set; see deploy/README.md")
     try:
@@ -352,7 +350,7 @@ def cmd_onedrive(args) -> None:
 def cmd_usage(args) -> None:
     """The usage report (decision 11) over the last --days; --enable/--disable switch the
     log for this team's file (a team may ask for that)."""
-    store = open_store()
+    store = open_store(args.tenant)
     if args.enable or args.disable:
         store.set_usage_enabled(bool(args.enable))
         state = "enabled" if args.enable else "disabled"
@@ -365,7 +363,7 @@ def cmd_reload(args) -> None:
     """Make every open tab reload itself: at its next change of screen, never in the middle
     of a form. The running server notices within a couple of seconds. Tabs loaded before
     1.15 don't know the mark; they see the "A Pauta foi atualizada" bar after a release."""
-    store = open_store()
+    store = open_store(args.tenant)
     mark = store.force_reload()
     where = f"database {store.database.environment}"
     print(f"reload mark {mark} in {where}: open tabs reload at their next screen")
@@ -374,8 +372,8 @@ def cmd_reload(args) -> None:
 def cmd_meta(args) -> None:
     """sync: one pass of the campaign sync over every connected portfolio (the hourly one by
     default, --days for more); status: the connections, the linked accounts, the last sync."""
-    store = open_store()
-    meta = Meta.from_env(store.path)
+    store = open_store(args.tenant)
+    meta = Meta.from_env(store.paths)
     if not meta.enabled:
         sys.exit("PAUTA_META_APP_ID/PAUTA_META_CONFIG_ID or the secret file are missing")
     meta.on_change = store.sync_connections
