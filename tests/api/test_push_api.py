@@ -172,4 +172,4 @@ def test_local_mode_has_no_notifications(store, drive, meta):
     finally:
         httpd.shutdown()
         httpd.server_close()
-    assert not store.path.with_name("pauta.db.push-key").exists()  # no key until it is needed
+    assert not store.paths.of("push-key").exists()  # no key until it is needed

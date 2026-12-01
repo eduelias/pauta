@@ -1,12 +1,11 @@
 """The `pauta` command: invite, users, backup, demo, onedrive, meta and --version."""
 
-import os
-
 import pytest
 
 import pg
 from pauta import __version__, cli, db, obs
 from pauta.auth import Auth
+from pauta.paths import Paths
 
 
 @pytest.fixture()
@@ -14,13 +13,6 @@ def state(store, tmp_path, monkeypatch):
     """Where the CLI keeps its files; its database is the test's (conftest's `store`)."""
     monkeypatch.setenv("PAUTA_STATE_DIR", str(tmp_path / "state"))
     return tmp_path / "state"
-
-
-def test_db_path(monkeypatch, tmp_path):
-    monkeypatch.delenv("PAUTA_STATE_DIR", raising=False)
-    assert str(cli.db_path()) == os.path.join("state", "pauta.db")
-    monkeypatch.setenv("PAUTA_STATE_DIR", str(tmp_path))
-    assert cli.db_path() == tmp_path / "pauta.db"
 
 
 def test_version(capsys):
@@ -159,7 +151,7 @@ def test_meta_sync_and_status(state, fake_meta, monkeypatch, capsys):
     with pytest.raises(SystemExit, match="PAUTA_META_APP_ID"):
         cli.main(["meta", "status"])
     store = cli.open_store()
-    secret(store.path)
+    secret(store.paths)
 
     def from_env(path):
         return Meta(path, app_id=APP_ID, config_id=CONFIG_ID, graph=fake_meta.graph)
@@ -169,7 +161,7 @@ def test_meta_sync_and_status(state, fake_meta, monkeypatch, capsys):
         cli.main(["meta", "status"])
     with pytest.raises(SystemExit, match="meta: a Meta não está conectada"):
         cli.main(["meta", "sync"])
-    connect(from_env(store.path), fake_meta)
+    connect(from_env(store.paths), fake_meta)
     clinic = store.save_client({"name": "Clínica"})
     store.sync_meta_accounts([{"id": "111", "name": "Clínica"}, {"id": "222", "name": "P"}])
     store.link_meta_account("111", clinic["id"])
@@ -227,7 +219,7 @@ def test_serve_starts_the_sync_scheduler_when_meta_is_on(state, monkeypatch, cap
     monkeypatch.setenv("PAUTA_META_APP_ID", APP_ID)
     monkeypatch.setenv("PAUTA_META_CONFIG_ID", CONFIG_ID)
     state.mkdir(parents=True, exist_ok=True)
-    secret(state / "pauta.db")
+    secret(Paths(state))
     monkeypatch.setenv("PAUTA_META_SYNC", "off")
     cli.main(["serve"])
     assert started == []

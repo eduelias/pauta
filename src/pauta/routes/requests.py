@@ -7,7 +7,6 @@ import hashlib
 import logging
 import re
 import threading
-from pathlib import Path
 from urllib.parse import unquote
 
 from .. import obs, scope
@@ -19,10 +18,10 @@ SUBTYPE = re.compile(r"[a-z0-9][a-z0-9.+-]{0,30}")  # image/<this>: safe as a fi
 
 def install(route, store, auth, drive, meta):
     # a file's thumbnail never changes: once fetched from OneDrive (two round trips, a
-    # second or three) it is kept next to the database as <file id>.<item digest>.<image
+    # second or three) it is kept in the tenant's thumbs/ as <file id>.<item digest>.<image
     # subtype>. The digest is of the OneDrive item: SQLite hands a deleted file's id to the
     # next upload, and that one must never get the old picture. Safe to delete wholesale.
-    thumbs = Path(f"{store.path}.thumbs")
+    thumbs = store.paths.thumbs
     # one fetch per picture at a time: a page that redraws while files are still going up
     # asks for the same new thumbnail again and again, and the upload itself is already
     # fetching it (_warm). The others wait for that one and read what it kept

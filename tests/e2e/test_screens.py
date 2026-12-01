@@ -30,7 +30,7 @@ SCREENS = {
 def signed_in(live, monkeypatch, device):
     """Demo data plus an admin session cookie, so each screen loads straight away."""
     base, auth, store = live
-    monkeypatch.setenv("PAUTA_STATE_DIR", str(store.path.parent))
+    monkeypatch.setenv("PAUTA_STATE_DIR", str(store.paths.state))
     cli.main(["demo"])
     aid = pg.member("Renato Lima", is_admin=1, email="nato@example.com")
     value = auth.make_cookie(aid, secure=False).split(";")[0].split("=", 1)[1]

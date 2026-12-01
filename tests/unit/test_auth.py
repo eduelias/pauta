@@ -8,6 +8,7 @@ import pg
 from pauta import auth as auth_mod
 from pauta.auth import COOKIE, Auth, AuthError, device_label
 from pauta.db import STARTS, Invalid, NotFound, Store
+from pauta.paths import Paths
 from softpasskey import SoftPasskey
 
 
@@ -61,9 +62,9 @@ def test_cookie_round_trip_and_survives_a_restart(store, auth, tmp_path):
     assert "Secure" not in auth.make_cookie(aid, secure=False)
     cookie = cookie_value(header)
     assert auth.account_from_cookie(f"other=1; {cookie}")["id"] == aid
-    again = Auth(Store(store.database, store.path), enabled=True)  # same DB: same signing secret
+    again = Auth(Store(store.database, store.paths), enabled=True)  # same DB: same signing secret
     assert again.account_from_cookie(cookie)["id"] == aid
-    elsewhere = Auth(Store(store.database, tmp_path / "other.db"), enabled=True)
+    elsewhere = Auth(Store(store.database, Paths(tmp_path / "other")), enabled=True)
     assert elsewhere.account_from_cookie(cookie) is None
 
 

@@ -142,3 +142,16 @@ def dump() -> str:
         return "\n".join(
             repr(row) for (t,) in tables for row in c.execute(f"SELECT * FROM {t}").fetchall()
         )
+
+
+@pytest.fixture()
+def empty_database(pg_database):
+    """A second database of the worker's, with nothing in it: no layout, no tenant. Its tenant
+    roles are named after it (decision 16), so they never meet the worker's own."""
+    name = f"{DBNAME}_empty"
+    with admin() as boss:
+        boss.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+        boss.execute(f"CREATE DATABASE {name} OWNER pauta_system")
+    database = Database(url("pauta_app", name), url("pauta_system", name))
+    yield database
+    database.close()

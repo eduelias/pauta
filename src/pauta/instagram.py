@@ -14,10 +14,10 @@ is a portfolio, as on the ads side, and which client each account is for is an a
 choice afterwards (publishing.py). The token does not expire (the configuration says so);
 a revoked one marks the connection "conecte de novo".
 
-Files, next to the database (never in it, so an export or a backup of the DB has no token):
-  <db>.ig-secret   the Meta app secret of the publishing app, one line, mode 600
-  <db>.ig-tokens   {"biz-<portfolio id>": {"token", "expires" (epoch seconds or null),
-                   "obtained"}}, mode 600: one token per connection
+Files of the state directory (paths.py; never in the DB, so an export or a backup has no token):
+  ig-secret      the Meta app secret of the publishing app, one line, mode 600
+  t1/ig-tokens   {"biz-<portfolio id>": {"token", "expires" (epoch seconds or null),
+                 "obtained"}}, mode 600: one token per connection
 
 Configuration (the unit's environment; publishing is off without all three):
   PAUTA_IG_APP_ID     the publishing app's Meta app id (its own app, not the ads one)
@@ -45,9 +45,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from . import obs
+from .paths import Paths
 
 VERSION = "v27.0"
 DIALOG = "https://www.facebook.com/dialog/oauth"
@@ -122,7 +122,7 @@ class InstagramError(Exception):
 class Instagram:
     def __init__(
         self,
-        db_path: Path,
+        paths: Paths,
         app_id: str = "",
         config_id: str = "",
         origin: str = "",
@@ -136,8 +136,8 @@ class Instagram:
         self.redirect_uri = f"{self.origin}/api/instagram/callback"
         self.dialog = dialog.rstrip("/")
         self.graph = f"{graph.rstrip('/')}/{version}" if version else graph.rstrip("/")
-        self.secret_file = Path(f"{db_path}.ig-secret")
-        self.tokens_file = Path(f"{db_path}.ig-tokens")
+        self.secret_file = paths.ig_secret
+        self.tokens_file = paths.ig_tokens
         self._lock = threading.Lock()
         # state -> (the user who started the login, expiry)
         self._states: dict[str, tuple[int | None, float]] = {}
@@ -150,10 +150,10 @@ class Instagram:
         self.redirect_uri = f"{self.origin}/api/instagram/callback"
 
     @classmethod
-    def from_env(cls, db_path: Path) -> Instagram:
+    def from_env(cls, paths: Paths) -> Instagram:
         origins = [o.strip() for o in os.environ.get("PAUTA_ORIGIN", "").split(",") if o.strip()]
         return cls(
-            db_path,
+            paths,
             app_id=os.environ.get("PAUTA_IG_APP_ID", ""),
             config_id=os.environ.get("PAUTA_IG_CONFIG_ID", ""),
             origin=origins[0] if origins else "",

@@ -597,7 +597,7 @@ def test_the_last_sync_outlives_a_restart(site, team, fake_meta):
     from appserver import serve
     from pauta.meta import Meta
 
-    again = serve(store, auth, None, Meta(store.path))
+    again = serve(store, auth, None, Meta(store.paths))
     try:
         port = again.server_address[1]
         m = call(f"http://127.0.0.1:{port}/metrics")[1]["meta"]

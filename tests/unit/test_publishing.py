@@ -132,8 +132,8 @@ def test_a_moment_is_kept_in_utc():
 
 def test_off_without_the_app_id_the_configuration_or_the_secret(store, ig_on):
     assert ig_on.enabled
-    assert not instagram.Instagram(store.path).enabled  # no app id
-    assert not instagram.Instagram(store.path, app_id="1").enabled  # no configuration
+    assert not instagram.Instagram(store.paths).enabled  # no app id
+    assert not instagram.Instagram(store.paths, app_id="1").enabled  # no configuration
     ig_on.secret_file.unlink()
     assert not ig_on.enabled
 

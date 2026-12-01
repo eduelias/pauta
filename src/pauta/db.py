@@ -20,11 +20,11 @@ import time
 import unicodedata
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from pathlib import Path
 
 import psycopg
 
 from . import finance, meta, obs
+from .paths import Paths
 from .scope import Database, NoScope
 
 # Raise this in a release whose server no longer works with the page an earlier release
@@ -528,15 +528,13 @@ class Store:
     """Every read and write of a tenant's data. Each call runs in one transaction as the scope
     the caller set (scope.acting): server.py sets it per request, background work its own."""
 
-    def __init__(self, database: Database, path: Path):
+    def __init__(self, database: Database, paths: Paths):
         self.database = database
-        # the files beside the data (tokens, keys, caches) are named after this path
-        self.path = Path(path)
+        self.paths = paths  # where its files are: keys, tokens, media, caches
         self._reload: tuple[float, str] = (0.0, "")  # (good until, the mark)
         # called with who did it after a new request, a status change or a comment is
         # saved; server.py points it at the notifications (push.py)
         self.on_news = lambda by: None
-        self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def db(self):
         """One transaction as the current scope: commits on success, rolls back on error."""
