@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 from playwright.sync_api import expect
 
+import pg
 from ledger import drift_cycles
 from pauta.db import team_today
 
@@ -26,10 +27,7 @@ PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touc
 @pytest.fixture()
 def admin(live, device):
     base, auth, store = live
-    with store.db() as conn:
-        aid = conn.execute(
-            "INSERT INTO account(name, handle, is_admin) VALUES ('Piero Sales', 'h', 1)"
-        ).lastrowid
+    aid = pg.member("Piero Sales", is_admin=1)
     value = auth.make_cookie(aid, secure=False).split(";")[0].split("=", 1)[1]
     drift_cycles(store)  # every test here runs with cycle ids != client ids (1.5.1)
 
@@ -118,10 +116,7 @@ def test_settings_hide_money_from_members_and_the_phone_tab(admin, live, device)
 
     # a member: no tab, no money on the client page, Quadro back on the phone
     _, auth, _ = live
-    with store.db() as conn:
-        mid = conn.execute(
-            "INSERT INTO account(name, handle, is_admin) VALUES ('Renato', 'h2', 0)"
-        ).lastrowid
+    mid = pg.member("Renato", is_admin=0)
     value = auth.make_cookie(mid, secure=False).split(";")[0].split("=", 1)[1]
     phone = device(**PHONE)
     phone.context.add_cookies([{"name": "pauta_session", "value": value, "url": base}])

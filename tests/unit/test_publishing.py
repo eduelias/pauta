@@ -4,16 +4,16 @@ each refusal becomes."""
 
 import json
 import logging
-import sqlite3
 import stat
 import struct
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+import pg
 from fakeinstagram import BUSINESS_ID, IG_ID, SYSTEM_USER, USERNAME, jpeg, mp4
 from pauta import instagram, publishing
-from pauta.db import SCHEMA_VERSION, Invalid, NotFound, Store
+from pauta.db import Invalid, NotFound
 from pauta.instagram import InstagramError, handle
 from pauta.publishing import Posts, Publisher, publish
 
@@ -153,8 +153,7 @@ def test_connecting_keeps_the_token_out_of_the_database(store, ig_on, fake_ig, p
     assert set(kept) == {key} and kept[key]["token"] in fake_ig.tokens
     assert kept[key]["expires"] is None
     assert stat.S_IMODE(ig_on.tokens_file.stat().st_mode) == 0o600
-    with store.db() as db:  # nothing of the token in the database
-        dump = "\n".join(db.iterdump())
+    dump = pg.dump()  # nothing of the token in the database
     assert kept[key]["token"] not in dump
     assert fake_ig.bad_proof == 0  # every call carried the app secret's proof
     ig_on.forget(BUSINESS_ID)
@@ -688,28 +687,6 @@ def test_only_an_unconnected_account_is_removed(posts, client):
 
 
 # ---- the schema ------------------------------------------------------------------------------
-
-
-def test_acceptances_beta_file_loses_the_table_nothing_reads(tmp_path):
-    path = tmp_path / "beta.db"
-    Store(path)
-    conn = sqlite3.connect(path)
-    conn.executescript(
-        "CREATE TABLE ig_profile (client INTEGER PRIMARY KEY, ig_id TEXT);"
-        "UPDATE meta SET value='17' WHERE key='schema';"
-    )
-    conn.close()
-    Store(path)
-    conn = sqlite3.connect(path)
-    try:
-        assert (
-            conn.execute("SELECT 1 FROM sqlite_master WHERE name='ig_profile'").fetchone() is None
-        )
-        assert conn.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0] == str(
-            SCHEMA_VERSION
-        )
-    finally:
-        conn.close()
 
 
 def test_the_export_has_the_connections_and_the_accounts(store):

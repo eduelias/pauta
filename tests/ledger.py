@@ -5,7 +5,10 @@ def a_day_passes(store):
     """Make every closed cycle one that closed yesterday or before: a real pause. A cycle
     closed today is reopened when the client comes back, as a slip of the finger."""
     with store.db() as db:
-        db.execute("UPDATE billing SET ended=date(ended, '-1 day') WHERE ended IS NOT NULL")
+        db.execute(
+            "UPDATE billing SET ended=to_char(ended::date - 1, 'YYYY-MM-DD') "
+            "WHERE ended IS NOT NULL"
+        )
 
 
 def drift_cycles(store):

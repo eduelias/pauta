@@ -71,14 +71,6 @@ def test_newest_backup_age_unreadable(tmp_path, monkeypatch):
     assert obs.newest_age(tmp_path) is None
 
 
-def test_file_bytes_counts_the_wal(tmp_path):
-    db = tmp_path / "pauta.db"
-    assert obs.file_bytes(db) == 0
-    db.write_bytes(b"a" * 10)
-    (tmp_path / "pauta.db-wal").write_bytes(b"b" * 5)
-    assert obs.file_bytes(db) == 15
-
-
 @pytest.fixture()
 def journal(monkeypatch):
     """The "pauta" logger set up like `pauta serve` under systemd, into a buffer."""

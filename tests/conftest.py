@@ -11,14 +11,22 @@ from pauta.db import Store
 from pauta.instagram import Instagram
 from pauta.meta import Meta
 from pauta.onedrive import OneDrive
+from pauta.scope import Database, Scope, acting
 from softpasskey import ORIGIN, RP_ID, SoftPasskey, call, join
 
 pytest_plugins = ["pg"]  # `database`: Postgres with control and tenant 1 (tests/pg.py)
 
 
 @pytest.fixture()
-def store(tmp_path):
-    return Store(tmp_path / "pauta.db")
+def store(database, tmp_path, monkeypatch):
+    """Tenant 1, empty but for its lists. The test itself runs as tenant 1's system scope, as
+    the CLI does; a server it starts answers each request in that request's own scope. The
+    CLI's commands open this database too."""
+    monkeypatch.setattr(Database, "from_env", classmethod(lambda cls: database))
+    with acting(Scope(1, role="system")):
+        s = Store(database, tmp_path / "pauta.db")
+        s.seed()
+        yield s
 
 
 @pytest.fixture()

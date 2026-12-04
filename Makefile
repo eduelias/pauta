@@ -1,5 +1,5 @@
 # The same checks CI runs, for before you push. `make help` lists them.
-.PHONY: help setup db lint fmt test test-fast e2e check acc dev run demo release
+.PHONY: help setup db local-db lint fmt test test-fast e2e check acc dev run demo release
 
 help:  ## this list
 	@grep -E '^[a-z0-9 -]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
@@ -50,11 +50,19 @@ acc dev:  ## put this branch on https://acc.pauta.cc or dev.pauta.cc (owner only
 	echo "$@.pauta.cc is on $$live (this branch: $$sha)"; \
 	case "$$live" in *"+g$$sha") ;; *) echo "that is not this commit"; exit 1;; esac
 
-run:  ## the app on http://localhost:8088, open mode, data in ./state
-	uv run pauta serve
+# make run's own database, pauta_local, beside the tests' in the same container
+LOCAL = PAUTA_DB=postgresql://127.0.0.1:55432/pauta_local PGPASSWORD=pauta-dev
 
-demo:  ## made-up clients and requests in ./state (never on du7)
-	uv run pauta demo
+local-db: db  ## the database make run uses: its logins, the layout, tenant 1 on localhost
+	PAUTA_PG_PASSWORD=pauta-dev docker compose -f deploy/postgres/compose.yml exec -T postgres \
+	  psql -qU postgres -v ON_ERROR_STOP=1 < deploy/postgres/local.sql
+	$(LOCAL) uv run pauta migrate --host localhost --host 127.0.0.1
+
+run: local-db  ## the app on http://localhost:8088, open mode, files in ./state
+	$(LOCAL) uv run pauta serve
+
+demo: local-db  ## made-up clients and requests in make run's database (never on du7)
+	$(LOCAL) uv run pauta demo
 
 release:  ## cut a release: make release V=1.2.0 (tags and pushes; CI deploys)
 	@test -n "$(V)" || { echo "usage: make release V=X.Y.Z"; exit 1; }

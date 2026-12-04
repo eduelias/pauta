@@ -6,6 +6,8 @@ the screen as the server has it."""
 import pytest
 from playwright.sync_api import expect
 
+import pg
+
 pytestmark = pytest.mark.e2e
 
 OFFLINE = "a conexão caiu; tente de novo"
@@ -15,10 +17,7 @@ OFFLINE = "a conexão caiu; tente de novo"
 def desk(live, device):
     """An admin signed in by cookie; two clients with one request each."""
     base, auth, store = live
-    with store.db() as conn:
-        aid = conn.execute(
-            "INSERT INTO account(name, handle, is_admin) VALUES ('Renato Lima', 'h', 1)"
-        ).lastrowid
+    aid = pg.member("Renato Lima", is_admin=1)
     value = auth.make_cookie(aid, secure=False).split(";")[0].split("=", 1)[1]
     d = device()
     d.context.add_cookies([{"name": "pauta_session", "value": value, "url": base}])
@@ -122,7 +121,7 @@ def test_a_second_tap_sends_nothing(desk):
     let_go(page, held)
     expect(page.locator("#qrbox .invlink")).to_be_visible()
     expect(page.get_by_role("button", name="Gerar convite")).to_be_enabled()
-    with store.db() as conn:
+    with pg.control() as conn:
         assert conn.execute("SELECT count(*) FROM invite").fetchone()[0] == 1
 
     # the two forms that make a client: the one on its own screen and the quick one

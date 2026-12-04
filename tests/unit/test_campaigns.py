@@ -3,15 +3,11 @@ migrations, campaigns following Meta's list (with their budgets), daily numbers 
 Manager's Resultados, requests linked by their Ads Manager link, the period sums, Não
 acompanhar / Acompanhar, and the export tables."""
 
-import sqlite3
-
 import pytest
 
 from pauta.db import (
-    SCHEMA_VERSION,
     Invalid,
     NotFound,
-    Store,
     campaign_id_in,
     cents_per,
     period_results,
@@ -40,57 +36,6 @@ def linked(store):
 def campaigns(store):
     with store.db() as db:
         return {r["meta_id"]: dict(r) for r in db.execute("SELECT * FROM campaign")}
-
-
-def test_schema_v8_gains_the_tracking_tables(tmp_path):
-    Store(tmp_path / "old.db")
-    conn = sqlite3.connect(tmp_path / "old.db")
-    conn.executescript(  # as the previous release left it: no tracking tables, version 8
-        "DROP TABLE insight; DROP TABLE review; DROP TABLE campaign;"
-        "UPDATE meta SET value='8' WHERE key='schema';"
-    )
-    conn.commit()
-    conn.close()
-    store = Store(tmp_path / "old.db")
-    with store.db() as db:
-        version = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
-        assert version == str(SCHEMA_VERSION)
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"campaign", "review", "insight"} <= tables
-    assert store.campaign_rows("2026-01-01", "2026-12-31") == []
-
-
-def test_schema_v10_gains_the_ads_manager_columns(tmp_path):
-    """v11 adds the account's time zone, the campaign's budget and Resultados per day; a v10
-    database (the previous release) gets them on open, its rows kept."""
-    Store(tmp_path / "old.db")
-    conn = sqlite3.connect(tmp_path / "old.db")
-    conn.executescript(
-        "ALTER TABLE meta_account DROP COLUMN timezone_name;"
-        "ALTER TABLE campaign DROP COLUMN daily_budget_cents;"
-        "ALTER TABLE campaign DROP COLUMN lifetime_budget_cents;"
-        "ALTER TABLE insight DROP COLUMN results;"
-        "ALTER TABLE insight DROP COLUMN result_indicator;"
-        "UPDATE meta SET value='10' WHERE key='schema';"
-        "INSERT INTO meta_account(account_id, name) VALUES ('111', 'Clínica');"
-        "INSERT INTO campaign(meta_id, name, account_id) VALUES ('1', 'Zebra', '111');"
-        "INSERT INTO insight(meta_id, day, spend_cents, fetched) "
-        "VALUES ('1', '2026-10-01', 7, 'x');"
-    )
-    conn.commit()
-    conn.close()
-    store = Store(tmp_path / "old.db")
-    with store.db() as db:
-        version = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
-        assert version == str(SCHEMA_VERSION)
-    assert store.meta_accounts()[0]["timezone_name"] == ""
-    row = store.table("campaign")[0]
-    assert row["daily_budget_cents"] is None and row["lifetime_budget_cents"] is None
-    day = store.table("insight")[0]
-    assert day["results"] is None and day["result_indicator"] == "" and day["spend_cents"] == 7
-    # opened again: nothing to do, nothing lost
-    Store(tmp_path / "old.db")
-    assert store.table("insight")[0]["spend_cents"] == 7
 
 
 def test_unlinked_account_is_not_tracked(store, linked):

@@ -1,13 +1,14 @@
 """The Store: clients, requests, their timeline, lists, people and backups."""
 
-import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
+import psycopg
 import pytest
 
+import pg
 from ledger import a_day_passes
 from pauta import meta
-from pauta.db import DEFAULT_OPTIONS, SCHEMA_VERSION, Invalid, NotFound, Store, team_today
+from pauta.db import DEFAULT_OPTIONS, Invalid, NotFound, Store, team_today
 from pauta.finance import add_months
 
 
@@ -24,37 +25,33 @@ def new_request(store, client, **extra):
 
 
 def test_fresh_database(store):
-    with store.db() as conn:
-        version = conn.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
-        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    assert version == str(SCHEMA_VERSION)
     opts = store.options()
     for lst, values in DEFAULT_OPTIONS.items():
         assert opts[lst] == values
     assert opts["status"]["done"] == "Concluído"
 
 
-def test_the_schema_number_never_goes_down(tmp_path):
-    path = tmp_path / "x.db"
-    with Store(path).db() as conn:  # a newer release was here, then a rollback to this one
-        conn.execute("UPDATE meta SET value=? WHERE key='schema'", (str(SCHEMA_VERSION + 3),))
-    with Store(path).db() as conn:
-        version = conn.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
-    assert version == str(SCHEMA_VERSION + 3)
+@pytest.fixture()
+def a_newer_layout(store):
+    """Tenant 1 as a later release leaves it: a column this one does not know on every
+    table, and a table it does not know. Taken out again afterwards."""
+    with psycopg.connect(pg.url("pauta_system", pg.DBNAME), autocommit=True) as c:
+        tables = [t for (t,) in c.execute("SELECT tablename FROM pg_tables WHERE schemaname='t1'")]
+        for t in tables:
+            c.execute(f"ALTER TABLE t1.{t} ADD COLUMN from_later TEXT NOT NULL DEFAULT ''")
+        c.execute("CREATE TABLE t1.from_later (id BIGINT PRIMARY KEY, note TEXT)")
+        try:
+            yield store
+        finally:
+            c.execute("DROP TABLE t1.from_later")
+            for t in tables:
+                c.execute(f"ALTER TABLE t1.{t} DROP COLUMN from_later")
 
 
-def test_this_release_runs_on_a_database_a_newer_one_added_to(tmp_path):
+def test_this_release_runs_on_a_database_a_newer_one_added_to(a_newer_layout):
     """The rollback promise: later releases only add, so this one must not mind a column it
     does not know on every table, nor a table it does not know."""
-    path = tmp_path / "x.db"
-    with Store(path).db() as conn:
-        tables = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        ).fetchall()
-        for (table,) in tables:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN from_later TEXT NOT NULL DEFAULT ''")
-        conn.execute("CREATE TABLE from_later (id INTEGER PRIMARY KEY, note TEXT)")
-    store = Store(path)  # starts again on it
+    store = a_newer_layout
     c = store.save_client({"name": "Padaria Pão Quente", "since": "2026-01-05"})
     store.set_billing(c["id"], {"amount": "250"}, None)
     store.add_payment(c["id"], {"paid_on": "2026-10-29", "amount": "1.500,00"}, None)
@@ -70,11 +67,12 @@ def test_this_release_runs_on_a_database_a_newer_one_added_to(tmp_path):
     store.delete_client(c["id"])
 
 
-def test_reopening_keeps_data_and_edited_lists(tmp_path):
-    s1 = Store(tmp_path / "x.db")
+def test_reopening_keeps_data_and_edited_lists(store):
+    s1 = store
     s1.save_client({"name": "Kept"})
     s1.set_options("kind", ["Só isso"])
-    s2 = Store(tmp_path / "x.db")
+    s2 = Store(store.database, store.path)  # a restart
+    s2.seed()
     assert [c["name"] for c in s2.clients()] == ["Kept"]
     assert s2.options()["kind"] == ["Só isso"]  # defaults are only seeded once
 
@@ -199,24 +197,11 @@ def test_requests_newest_first(store, client):
 
 
 def test_members_never_expose_the_email(store):
-    with store.db() as conn:
-        conn.execute(
-            "INSERT INTO account(name, handle, email) VALUES ('Ana', 'h1', 'ana@example.com')"
-        )
-        conn.execute("INSERT INTO account(name, handle, disabled) VALUES ('Old', 'h2', 1)")
+    pg.member("Ana", email="ana@example.com")
+    pg.member("Old", disabled=1)
     ana, old = store.members()
     assert "email" not in ana and len(ana["avatar"]) == 64
     assert old["avatar"] == "" and old["disabled"] == 1 and old["passkeys"] == 0
-
-
-def test_backup_is_a_working_copy(store, client, tmp_path):
-    new_request(store, client)
-    out = store.backup(tmp_path / "bk" / "copy.db")
-    conn = sqlite3.connect(out)
-    try:
-        assert conn.execute("SELECT COUNT(*) FROM request").fetchone()[0] == 1
-    finally:
-        conn.close()
 
 
 def test_ads_page_is_free_text(store, client):
@@ -244,51 +229,6 @@ def test_deleting_a_client_with_its_requests(store, client):
     assert store.delete_client(keep["id"], with_requests=True) == 1
     with pytest.raises(NotFound):
         store.delete_client(999, with_requests=True)
-
-
-def test_schema_v2_gets_the_ads_page_column(tmp_path):
-    conn = sqlite3.connect(tmp_path / "old.db")
-    conn.executescript(
-        "CREATE TABLE client (id INTEGER PRIMARY KEY, name TEXT NOT NULL, segment TEXT NOT NULL "
-        "DEFAULT '', contact TEXT NOT NULL DEFAULT '', whatsapp TEXT NOT NULL DEFAULT '', "
-        "instagram TEXT NOT NULL DEFAULT '', ad_account TEXT NOT NULL DEFAULT '', access TEXT NOT "
-        "NULL DEFAULT 'Pendente', drive_url TEXT NOT NULL DEFAULT '', since TEXT, state TEXT NOT "
-        "NULL DEFAULT 'Ativo', notes TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT "
-        "(datetime('now')), updated TEXT NOT NULL DEFAULT (datetime('now')));"
-        "INSERT INTO client(name) VALUES ('Antigo');"
-    )
-    conn.commit()
-    conn.close()
-    store = Store(tmp_path / "old.db")
-    assert store.clients()[0]["ads_page"] == ""
-    assert store.save_client({"ads_page": "x"}, 1)["ads_page"] == "x"
-
-
-def test_schema_v11_gets_whatsapp_and_passkey_labels(tmp_path):
-    """Perfil (decision 10): a WhatsApp per account and a label per passkey, both additive."""
-    conn = sqlite3.connect(tmp_path / "old.db")
-    conn.executescript(
-        "CREATE TABLE account (id INTEGER PRIMARY KEY, name TEXT NOT NULL, handle TEXT NOT NULL "
-        "UNIQUE, email TEXT NOT NULL DEFAULT '', is_admin INTEGER NOT NULL DEFAULT 0, disabled "
-        "INTEGER NOT NULL DEFAULT 0, session_gen INTEGER NOT NULL DEFAULT 0, created TEXT NOT "
-        "NULL DEFAULT (datetime('now')));"
-        "CREATE TABLE passkey (id TEXT PRIMARY KEY, account INTEGER NOT NULL REFERENCES "
-        "account(id) ON DELETE CASCADE, public_key BLOB NOT NULL, sign_count INTEGER NOT NULL "
-        "DEFAULT 0, transports TEXT, created TEXT NOT NULL DEFAULT (datetime('now')), last_used "
-        "TEXT, rp_id TEXT NOT NULL DEFAULT '');"
-        "INSERT INTO account(name, handle) VALUES ('Antiga', 'h');"
-        "INSERT INTO passkey(id, account, public_key) VALUES ('k1', 1, x'00');"
-    )
-    conn.commit()
-    conn.close()
-    store = Store(tmp_path / "old.db")
-    with store.db() as db:
-        version = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
-        assert version == str(SCHEMA_VERSION)
-        acc = dict(db.execute("SELECT * FROM account").fetchone())
-        key = dict(db.execute("SELECT * FROM passkey").fetchone())
-    assert acc["whatsapp"] == "" and key["label"] == ""
-    assert "whatsapp" not in store.members()[0]  # teammates never get the number
 
 
 # ---- finance: settings, cycles and the ledger (decision 7) ------------------------------
@@ -360,9 +300,8 @@ def test_not_billed_means_no_cycle_and_no_panel_row(store, client):
 
 def test_payments_are_voided_never_deleted(store, client):
     cid = client["id"]
-    with store.db() as conn:  # 7 records, 8 is someone else
-        conn.execute("INSERT INTO account(id, name, handle) VALUES (7, 'Piero', 'h7')")
-        conn.execute("INSERT INTO account(id, name, handle) VALUES (8, 'Renato', 'h8')")
+    pg.member("Piero", id=7)  # 7 records, 8 is someone else
+    pg.member("Renato", id=8)
     c = store.add_payment(cid, {"paid_on": "2026-10-29", "amount": "100", "method": "Pix"}, 7)
     pid = c["payments"][0]["id"]
     assert c["payments"][0] == {
@@ -486,29 +425,6 @@ def test_deleting_a_client_takes_its_ledger(store, client):
     with store.db() as db:
         assert db.execute("SELECT COUNT(*) FROM payment").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM billing").fetchone()[0] == 0
-
-
-def test_schema_v6_opens_a_cycle_for_every_active_client(tmp_path):
-    conn = sqlite3.connect(tmp_path / "old.db")
-    conn.executescript(
-        "CREATE TABLE client (id INTEGER PRIMARY KEY, name TEXT NOT NULL, segment TEXT NOT NULL "
-        "DEFAULT '', contact TEXT NOT NULL DEFAULT '', whatsapp TEXT NOT NULL DEFAULT '', "
-        "instagram TEXT NOT NULL DEFAULT '', ad_account TEXT NOT NULL DEFAULT '', access TEXT NOT "
-        "NULL DEFAULT 'Pendente', drive_url TEXT NOT NULL DEFAULT '', ads_page TEXT NOT NULL "
-        "DEFAULT '', since TEXT, state TEXT NOT NULL DEFAULT 'Ativo', notes TEXT NOT NULL DEFAULT "
-        "'', created TEXT NOT NULL DEFAULT (datetime('now')), updated TEXT NOT NULL DEFAULT "
-        "(datetime('now')));"
-        "INSERT INTO client(name) VALUES ('Ativo antigo');"
-        "INSERT INTO client(name, state) VALUES ('Encerrado antigo', 'Encerrado');"
-    )
-    conn.commit()
-    conn.close()
-    store = Store(tmp_path / "old.db")
-    assert store.client(1)["billing"]["status"] == "awaiting_first"
-    assert store.client(2)["billing"] is None
-    Store(tmp_path / "old.db")  # opening again doesn't double the cycles
-    with store.db() as db:
-        assert db.execute("SELECT COUNT(*) FROM billing").fetchone()[0] == 1
 
 
 def test_recent_kinds_are_the_open_ones_and_the_ones_opened_since(store):

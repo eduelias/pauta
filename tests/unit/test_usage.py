@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, date, datetime, timedelta
 
+import pg
 from pauta import cli, usage
 from pauta.db import Store
 
@@ -88,8 +89,7 @@ def test_device_string_has_one_shape():
     assert usage.clean_dev(None) == ""
 
 
-def test_store_writes_prunes_and_can_be_switched_off(tmp_path):
-    store = Store(tmp_path / "pauta.db")
+def test_store_writes_prunes_and_can_be_switched_off(store):
     assert store.usage_enabled()
     old = (NOW - timedelta(days=usage.RETENTION_DAYS + 1)).strftime("%Y-%m-%d %H:%M:%S")
     fresh = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
@@ -104,27 +104,15 @@ def test_store_writes_prunes_and_can_be_switched_off(tmp_path):
     assert store.usage_enabled()
 
 
-def test_backup_prunes_old_usage_rows(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("PAUTA_STATE_DIR", str(tmp_path / "state"))
-    store = Store(tmp_path / "state" / "pauta.db")
-    store.add_usage(1, [("2020-01-01 00:00:00", "screen", "painel", "{}")], "")
-    cli.main(["backup", "--dir", str(tmp_path / "bk")])
-    assert "pruned 1 usage row(s)" in capsys.readouterr().out
-    with store.db() as db:
-        assert db.execute("SELECT count(*) FROM usage").fetchone()[0] == 0
-
-
 def _at(day: date, hhmm: str) -> str:
     return f"{day.isoformat()} {hhmm}:00"
 
 
-def filled_store(tmp_path) -> tuple[Store, date]:
+def filled_store(store) -> tuple[Store, date]:
     """Two accounts, two clients with two requests each, a week of made-up usage."""
-    store = Store(tmp_path / "pauta.db")
     today = date(2026, 11, 3)
-    with store.db() as db:
-        db.execute("INSERT INTO account(id, name, handle) VALUES (1, 'Renato', 'h1')")
-        db.execute("INSERT INTO account(id, name, handle) VALUES (2, 'Piero', 'h2')")
+    pg.member("Renato", id=1)
+    pg.member("Piero", id=2)
     clinic = store.save_client({"name": "Clínica", "state": "Ativo"})["id"]
     bakery = store.save_client({"name": "Padaria", "state": "Ativo"})["id"]
     reqs = [
@@ -209,8 +197,8 @@ def filled_store(tmp_path) -> tuple[Store, date]:
     return store, today
 
 
-def test_summary_counts_the_week(tmp_path):
-    store, today = filled_store(tmp_path)
+def test_summary_counts_the_week(store):
+    store, today = filled_store(store)
     s = usage.summary(store, days=7, today=today)
     assert (s["since"], s["until"], s["rows"]) == ("2026-10-28", "2026-11-03", 13)
     assert s["active"] == [("2026-11-02", [1]), ("2026-11-03", [2])]
@@ -244,8 +232,8 @@ def test_summary_counts_the_week(tmp_path):
     assert "login" in s["dead"] and "screen" not in s["dead"]
 
 
-def test_render_and_the_cli_print_every_section(tmp_path, monkeypatch, capsys):
-    store, today = filled_store(tmp_path)
+def test_render_and_the_cli_print_every_section(store, tmp_path, monkeypatch, capsys):
+    store, today = filled_store(store)
     text = usage.render(usage.summary(store, days=7, today=today))
     for needle in (
         "Pauta usage, 7 day(s) (2026-10-28 to 2026-11-03): 13 event row(s)",
@@ -275,8 +263,7 @@ def test_render_and_the_cli_print_every_section(tmp_path, monkeypatch, capsys):
     assert store.usage_enabled()
 
 
-def test_render_on_an_empty_database(tmp_path):
-    store = Store(tmp_path / "pauta.db")
+def test_render_on_an_empty_database(store):
     text = usage.render(usage.summary(store, days=1))
     assert "0 event row(s)" in text
     assert "no client has a live campaign" in text

@@ -19,7 +19,7 @@ def two_tenants(database):
         c.execute("TRUNCATE t2.client RESTART IDENTITY CASCADE")
         c.execute(
             "INSERT INTO control.account(id, name, handle, email) VALUES "
-            "(1, 'Ana', 'h1', 'ana@example.com'), (2, 'Bruno', 'h2', ''), (3, 'Carla', 'h3', '')"
+            "(1, 'Ana', 'h1', 'Ana@Example.com'), (2, 'Bruno', 'h2', ''), (3, 'Carla', 'h3', '')"
         )
         c.execute(
             "INSERT INTO control.membership(account, tenant, role, is_admin) VALUES "
@@ -75,7 +75,7 @@ def test_a_tenants_people_are_its_members_with_only_the_columns_store_reads(two_
         columns = [c.name for c in db.execute("SELECT * FROM account").description]
     assert columns == ["id", "name", "avatar", "role", "is_admin", "disabled", "created"]
     assert [p[:6] for p in people] == [
-        (1, "Ana", gravatar("ana@example.com"), "staff", 1, 0),
+        (1, "Ana", gravatar("Ana@Example.com"), "staff", 1, 0),
         (3, "Carla", "", "staff", 0, 0),
     ]
     assert keys == [(1, None, "pauta.cc")]
@@ -94,3 +94,11 @@ def test_staff_read_their_people_and_never_write_them(two_tenants):
         ("t1.account", "SELECT"),
         ("t1.passkey", "SELECT"),
     ]
+
+
+def test_no_membership_can_name_the_system(database):
+    """A member's role picks the database role a request runs as; 'system' would pick the
+    system login, so no membership may carry it."""
+    aid = pg.member("Ana")
+    with pytest.raises(psycopg.errors.CheckViolation), pg.control() as db:
+        db.execute("UPDATE membership SET role='system' WHERE account=?", (aid,))

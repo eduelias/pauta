@@ -32,7 +32,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import obs
+from . import obs, scope
 from .db import CONTROL, Invalid, NotFound, Store
 from .instagram import BAD_VIDEO, SLOW_VIDEO, Instagram, InstagramError
 
@@ -522,7 +522,7 @@ class Posts:
             )
             pid = db.execute(
                 "INSERT INTO post(client, ig_id, caption, alt_text, media, width, height, kind, "
-                "media_type, status, due, account) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "media_type, status, due, account) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
                 (
                     client,
                     ig_id,
@@ -537,7 +537,7 @@ class Posts:
                     due,
                     by,
                 ),
-            ).lastrowid
+            ).fetchone()[0]
         obs.event("post_created", account=by, post=pid, status=status, kind=kind)
         return self.post(pid)
 
@@ -756,7 +756,7 @@ class Publisher:
         self.posts, self.ig, self.origin, self.clock = posts, ig, origin, clock
         self.last_chores: datetime | None = None
         self._stop = threading.Event()
-        self.thread = threading.Thread(target=self._loop, name="publisher", daemon=True)
+        self.thread = scope.thread(self._loop, name="publisher")
 
     def start(self) -> None:
         self.thread.start()

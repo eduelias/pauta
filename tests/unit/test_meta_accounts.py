@@ -2,11 +2,9 @@
 auto-link by the client's `ad_account`, linking fills that field, suggestions by name, and
 the v7 → v8 migration."""
 
-import sqlite3
-
 import pytest
 
-from pauta.db import SCHEMA_VERSION, Invalid, NotFound, Store, digits, fold, suggest
+from pauta.db import Invalid, NotFound, digits, fold, suggest
 
 CLINIC = {"id": "111", "name": "Clínica Bem Estar", "currency": "BRL", "status": 1}
 BAKERY = {"id": "222", "name": "Padaria Trigo de Ouro", "currency": "BRL", "status": 2}
@@ -155,26 +153,6 @@ def test_suggest_client_prefers_open_clients_and_is_never_saved(store):
     store.delete_client(live["id"])
     assert store.suggest_client("Clínica Bem Estar") == gone["id"]
     assert store.suggest_client("Nada a ver") is None
-
-
-def test_schema_v7_gains_the_meta_account_table(tmp_path):
-    Store(tmp_path / "old.db")  # a complete database...
-    conn = sqlite3.connect(tmp_path / "old.db")
-    conn.executescript(  # ...as the previous release left it: no meta_account, version 7
-        "DROP INDEX meta_account_client; DROP TABLE meta_account;"
-        "UPDATE meta SET value='7' WHERE key='schema';"
-        "INSERT INTO client(name, ad_account) VALUES ('Antigo', 'act_111');"
-    )
-    conn.commit()
-    conn.close()
-    store = Store(tmp_path / "old.db")
-    with store.db() as db:
-        version = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
-        assert version == str(SCHEMA_VERSION)
-    assert store.meta_accounts() == []
-    store.sync_meta_accounts([CLINIC])
-    assert store.meta_accounts()[0]["client"]["name"] == "Antigo"
-    assert store.clients()[0]["ad_account"] == "act_111"  # the field is never rewritten
 
 
 def test_sync_keeps_the_time_zone_meta_reported(store):

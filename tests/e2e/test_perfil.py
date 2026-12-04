@@ -7,6 +7,8 @@ import re
 import pytest
 from playwright.sync_api import expect
 
+import pg
+
 pytestmark = pytest.mark.e2e
 
 
@@ -57,7 +59,7 @@ def test_name_whatsapp_and_email_are_the_persons(live, device):
     expect(page.locator("#me .avatar img")).to_have_attribute(
         "src", re.compile(r"^https://gravatar\.com/avatar/")
     )
-    with store.db() as conn:
+    with pg.control() as conn:
         row = conn.execute("SELECT name, whatsapp FROM account WHERE id=2").fetchone()
     assert tuple(row) == ("Nato Lima", "+55 11 90000-0000")
 
@@ -184,7 +186,7 @@ def test_the_app_opens_on_the_screen_the_person_chose(live, device):
     page.click("#saveme")
     expect(page.locator(".toast")).to_have_text("Salvo")
     expect(page.locator("#mystart")).to_have_value("quadro")
-    with store.db() as conn:
+    with pg.control() as conn:
         assert conn.execute("SELECT start FROM account WHERE id=1").fetchone()[0] == "quadro"
 
     # opened by the bare address (the icon, the typed domain): the Quadro, marked in the menu
@@ -345,6 +347,6 @@ def test_a_start_screen_out_of_sight_falls_back_to_the_painel(live, device):
     page.fill("#mywa", "31600000000")
     page.click("#saveme")
     expect(page.locator(".toast")).to_have_text("Salvo")
-    with store.db() as conn:
+    with pg.control() as conn:
         row = conn.execute("SELECT start, whatsapp FROM account WHERE id=1").fetchone()
     assert tuple(row) == ("campanhas", "31600000000")
