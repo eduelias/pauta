@@ -10,6 +10,15 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Added
+
+- **Relatório do cliente: gráfico por dia.** Abaixo dos totais, uma coluna por dia com um
+  pedaço por campanha, na cor da barra dela: os resultados de cada dia quando as campanhas
+  contam a mesma coisa, ou o investimento de cada dia quando não contam. O dia de hoje
+  aparece mais claro, porque os números da Meta ainda mudam. Uma campanha mantém a cor
+  quando outra é tirada do cartão. `GET /api/campaigns?client=<id>` passa a trazer os dias
+  de cada campanha no período.
+
 ## [1.20.0] - 2026-12-04
 
 ### Added

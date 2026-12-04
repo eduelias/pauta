@@ -354,6 +354,21 @@ def test_skipped_ones_on_request_and_one_clients_campaigns(team, fake_meta):
     assert call(f"{base}/api/campaigns?client=abc", cookie=piero)[0] == 400
 
 
+def test_one_clients_campaigns_carry_their_days(team, fake_meta):
+    """The client report's chart (results per day, a colour per campaign): asked for one
+    client, each campaign comes with its days in the period, the same numbers the
+    campaign's own page has. The whole list stays without them."""
+    base, nato, piero, _ = synced(team, fake_meta)
+    clinic = call(f"{base}/api/campaigns", cookie=piero)[1]["clients"][0]
+    assert all("days" not in k for k in clinic["campaigns"])
+    mine = call(f"{base}/api/campaigns?client={clinic['id']}", cookie=piero)[1]
+    keys = ("day", "spend_cents", "link_clicks", "results", "result_indicator")
+    for k in mine["clients"][0]["campaigns"]:
+        page = call(f"{base}/api/campaigns/{k['id']}", cookie=piero)[1]["campaign"]
+        assert k["days"] == [{f: d[f] for f in keys} for d in page["days"]], k["name"]
+    assert any(k["days"] for k in mine["clients"][0]["campaigns"])
+
+
 def test_a_client_with_linked_accounts_and_no_campaigns_is_listed(team, fake_meta):
     """Piero connected a portfolio whose ad account is a client's but holds no campaign:
     the client stays on Campanhas (campaigns: [], its account and balance) instead of
