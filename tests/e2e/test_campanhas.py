@@ -833,6 +833,81 @@ def test_report_for_the_client_and_share_on_whatsapp(synced):
     expect(page.locator(".side")).to_be_visible()
 
 
+def test_client_report_puts_every_campaign_with_spend_on_one_card(synced):
+    """Relatório do cliente (the team's ask of 2026-12-04): from the client's Visão geral
+    row, one card with the client's totals and a coloured bar per campaign that spent in
+    the period, so the team sends one print instead of one per campaign. A campaign can be
+    left out with its chip; Abrir conversa opens the client's WhatsApp with the message."""
+    base, store, laptop, clinic, bakery = synced
+    page = laptop.page
+    store.save_client({"whatsapp": "0 (11) 98888-7777", "contact": "Carla Mendes"}, clinic["id"])
+    t = today()
+    first = t.replace(day=1)
+    days = range(1, t.day + 1)
+    each = sum(1000 + d for d in days)  # both live campaigns spend the same each day
+    clicks = sum(days)
+    page.goto(f"{base}/#/campanhas/geral?p=this_month")
+    row = page.locator(".orow[data-client]").filter(has_text="Clínica Bem Estar")
+    expect(row.locator(".oacts a")).to_have_text(["Enviar resumo", "Relatório"])
+    row.get_by_role("link", name="Relatório").click()
+    expect(page).to_have_url(
+        re.compile(rf"#/relatorio/cliente/{clinic['id']}\?since={first}&until={t}$")
+    )
+    expect(page.locator("body")).to_have_class(re.compile(r"\breport\b"))
+    rep = page.locator("#rep")
+    expect(rep.locator(".rep-kicker")).to_have_text("Relatório do cliente")
+    expect(rep.locator("h1")).to_have_text("Clínica Bem Estar")
+    expect(rep.locator(".rep-period")).to_have_text(f"{label(first, t)} · até hoje")
+    # the totals; the two campaigns count different results, so no results tile
+    tiles = rep.locator(".rep-tile")
+    expect(tiles).to_have_count(2)
+    expect(rep.locator(".rep-tile[data-tile='spend'] .rep-val")).to_have_text(f"R$ {brl(2 * each)}")
+    expect(rep.locator(".rep-tile[data-tile='leads'] .rep-val")).to_have_text(
+        f"{2 * clicks:,}".replace(",", ".")
+    )
+    # a bar per campaign that spent, each in its own colour; the paused one spent nothing
+    camps = rep.locator(".rep-camp")
+    expect(camps).to_have_count(2)
+    expect(camps.locator(".rep-camp-name")).to_have_text(
+        ["Botox outubro", "Limpeza de pele novembro"]
+    )
+    colours = {camps.nth(i).locator(".rep-bar i").get_attribute("style") for i in range(2)}
+    assert len(colours) == 2, colours
+    skin = camps.filter(has_text="Limpeza de pele novembro")
+    expect(skin.locator(".rep-camp-res")).to_contain_text(f"{2 * t.day} {CONVERSATIONS}")
+    expect(camps.filter(has_text="Botox outubro").locator(".rep-camp-res")).to_have_count(0)
+    # Abrir conversa: the client's WhatsApp with the message ready
+    href = page.locator("#share").get_attribute("href")
+    to, text = href.split("?text=")
+    assert to == "https://wa.me/5511988887777"
+    assert unquote(text) == (
+        f"Olá, Carla! Segue o relatório das suas campanhas ({label(first, t)}), com o "
+        "andamento até agora. Qualquer dúvida, é só me chamar."
+    )
+    # Copiar imagem: one PNG on the clipboard (stubbed, so the page loads again)
+    page.add_init_script(
+        "Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {"
+        " write: async (items) => { window.copied = items.map((i) => i.types); } } });"
+    )
+    page.reload()
+    expect(rep.locator(".rep-camp")).to_have_count(2)
+    page.locator("#copyimg").click()
+    expect(page.locator("#toast")).to_have_text("Imagem copiada: cole na conversa do WhatsApp")
+    assert page.evaluate("window.copied") == [["image/png"]]
+    # leaving a campaign out takes it off the card and out of the totals
+    chip = page.locator(".report-tools .chip", has_text="Botox outubro")
+    expect(chip).to_have_class(re.compile(r"\bon\b"))
+    chip.click()
+    expect(camps).to_have_count(1)
+    expect(rep.locator(".rep-tile[data-tile='spend'] .rep-val")).to_have_text(f"R$ {brl(each)}")
+    # one campaign left: its results are the client's
+    expect(rep.locator(".rep-tile[data-tile='results'] .rep-val")).to_have_text(str(2 * t.day))
+    # Voltar: the client's page, where Resumo do período links the report too
+    page.get_by_role("link", name="Voltar ao cliente").click()
+    expect(page.locator("#cname")).to_contain_text("Clínica Bem Estar")
+    expect(page.locator("#cresumo .oacts a", has_text="Relatório")).to_have_count(1)
+
+
 def test_visao_geral_every_client_on_one_row(synced):
     """The second tab (docs/campaign-overview-spec.md): one row per client in the server's
     order (the ones that need a look first), its alerts as chips, the balance with the days
@@ -946,7 +1021,7 @@ def test_visao_geral_writes_the_message_for_the_client(synced, meta, monkeypatch
     week = sum(d["spend_cents"] for d in c["days"][-7:])
     # plenty of balance: nothing to warn about, the summary only. Two campaigns that count
     # different things: no results line
-    expect(row.locator(".oacts a")).to_have_text(["Enviar resumo"])
+    expect(row.locator(".oacts a")).to_have_text(["Enviar resumo", "Relatório"])
     to, text = message(row.locator("[data-act=summary]"))
     assert to == "https://wa.me/5511988887777"
     assert text == (
@@ -998,7 +1073,7 @@ def test_visao_geral_writes_the_message_for_the_client(synced, meta, monkeypatch
     c = leave(left)
     assert c["balance"] == {"remaining_cents": left, "days_left": 2}
     expect(row.locator("[data-flag=balance]")).to_have_text("saldo para 2 dias")
-    expect(row.locator(".oacts a")).to_have_text(["Avisar do saldo", "Enviar resumo"])
+    expect(row.locator(".oacts a")).to_have_text(["Avisar do saldo", "Enviar resumo", "Relatório"])
     to, text = message(row.locator("[data-act=balance]"))
     assert to == "https://wa.me/5511988887777"
     assert text == (

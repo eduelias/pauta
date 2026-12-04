@@ -12,6 +12,12 @@ come along, so their headings below have no links.
 
 ### Added
 
+- **Relatório do cliente.** Na Visão geral e no Resumo do período do cliente, o botão
+  **Relatório** abre um cartão com todas as campanhas que tiveram investimento no período:
+  os totais (investimento, cliques no link e, quando as campanhas contam a mesma coisa,
+  os resultados) e uma barra colorida por campanha, com o que cada uma gastou e entregou.
+  Um toque no nome de uma campanha a tira do cartão. **Copiar imagem** e **Abrir conversa**
+  funcionam como no relatório de uma campanha; este ainda não tem link público.
 - **Publicações (beta, só onde o app do Instagram estiver configurado).** Um módulo novo,
   com integração própria e separada da de Campanhas: um administrador conecta o Instagram
   uma vez por portfólio (login da Meta), todas as contas profissionais que o portfólio
