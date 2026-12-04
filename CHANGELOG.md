@@ -10,6 +10,8 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-04
+
 ### Added
 
 - **Relatório do cliente: gráfico por dia.** Abaixo dos totais, uma coluna por dia com um
@@ -1015,7 +1017,8 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.20.0...HEAD
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.21.0...HEAD
+[1.21.0]: https://github.com/eduelias/pauta/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/eduelias/pauta/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/eduelias/pauta/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/eduelias/pauta/releases/tag/v1.18.0
