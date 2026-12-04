@@ -942,6 +942,10 @@ body.report .main { padding: 16px 12px 40px; max-width: none; }
 .rep-camp-nums { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: #3a3843; }
 .rep-camp-nums span:first-child { font-weight: 700; color: #17161c; }
 .report-tools .chips { margin: 10px 0 0; }
+.rep-daily { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 6px 8px; margin: 0 14px 14px; padding: 12px 12px 8px; background: #f6f5fc; border-radius: 16px; }
+.rep-daily svg { grid-column: 1 / -1; display: block; width: 100%; height: 110px; }
+.rep-peak { font-size: 11px; color: #6e6b78; }
+.rep-days { grid-column: 1 / -1; display: flex; justify-content: space-between; font-size: 11px; color: #6e6b78; }
 .chips-note { margin: -8px 0 8px; }
 /* the card inside the image: what body gives it on the page */
 .shot { font: 15px/1.5 "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;

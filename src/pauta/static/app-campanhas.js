@@ -1113,7 +1113,35 @@ function copyImageButton(name) {
 // geral), then a bar per campaign in its own colour, the biggest spend first. A chip per
 // campaign leaves one off the card. No public link: report_link is per campaign.
 const CAMP_COLOURS = ["#5b45ff", "#ff7a45", "#12b886", "#f59f00", "#e64980", "#228be6", "#7950f2", "#40c057"];
-function clientCard(name, camps, { since, until, lastSync, by }) {
+// The chart under the totals: a column per day, a segment per campaign in its colour. The
+// results when the campaigns count the same thing (they add up), else what each invested;
+// today's column is paler, as on the campaign card (Meta's numbers still move). `col` maps
+// a campaign's id to its colour.
+function dailyChart(camps, col, same, cur, since, until) {
+  const days = [];
+  for (let d = since; d <= until; d = addDays(d, 1)) days.push(d);
+  if (days.length < 2) return "";
+  const of = (k, day) => { const d = k.days.find((x) => x.day === day); return d ? (same ? d.results : d.spend_cents) || 0 : 0; };
+  const stacks = days.map((day) => camps.map((k) => of(k, day)));
+  const top = Math.max(...stacks.map((s) => s.reduce((a, b) => a + b, 0))) || 1;
+  const W = 300, H = 110, n = days.length, bw = W / n, today = todayISO();
+  const bars = stacks.map((s, i) => {
+    let acc = 0;
+    return s.map((v, j) => {
+      if (!v) return "";
+      const h = v / top * H, y = H - (acc + v) / top * H;
+      acc += v;
+      return `<rect x="${(i * bw + bw * 0.15).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, bw * 0.7).toFixed(1)}" height="${Math.max(1, h - 1).toFixed(1)}" rx="1.5" fill="${col.get(camps[j].id)}"${days[i] === today ? ' opacity=".5"' : ""}/>`;
+    }).join("");
+  }).join("");
+  const peak = same ? count(top) : centsMoney(top, cur);
+  const ticks = [days[0], days[Math.floor((n - 1) / 2)], days[n - 1]];
+  return `<section class="rep-daily"><span class="rep-label">${same ? "Resultados por dia" : "Investimento por dia"}</span>
+      <span class="rep-peak">${esc(`até ${peak} num dia`)}</span>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${same ? "Resultados" : "Investimento"} por dia, por campanha">${bars}</svg>
+      <div class="rep-days">${ticks.map((d) => `<span>${esc(shortDay(d))}</span>`).join("")}</div></section>`;
+}
+function clientCard(name, camps, col, { since, until, lastSync, by }) {
   const cur = camps[0].currency;
   const sum = (f) => camps.reduce((n, k) => n + (k[f] || 0), 0);
   const spend = sum("spend_cents");
@@ -1128,13 +1156,13 @@ function clientCard(name, camps, { since, until, lastSync, by }) {
     tile("leads", "Cliques no link", count(sum("link_clicks")), ""),
   ].join("");
   const top = Math.max(...camps.map((k) => k.spend_cents)) || 1;
-  const row = (k, i) => {
-    const col = CAMP_COLOURS[i % CAMP_COLOURS.length];
+  const row = (k) => {
+    const colour = col.get(k.id);
     const state = k.state === "paused" ? "pausada" : k.state === "active" ? "" : "encerrada";
     const res = k.results != null ? `<span class="rep-camp-res">${esc(`${count(k.results)} ${resultLabel(k.result_indicator)}`)}${k.cost_per_result_cents != null ? ` · ${esc(centsMoney(k.cost_per_result_cents, cur))} cada` : ""}</span>` : "";
     return `<div class="rep-camp">
-        <div class="rep-camp-head"><span class="rep-dot" style="background:${col}"></span><b class="rep-camp-name">${esc(k.name)}</b>${state ? `<span class="rep-camp-state">${state}</span>` : ""}</div>
-        <div class="rep-bar"><i style="width:${(k.spend_cents / top * 100).toFixed(1)}%;background:${col}"></i></div>
+        <div class="rep-camp-head"><span class="rep-dot" style="background:${colour}"></span><b class="rep-camp-name">${esc(k.name)}</b>${state ? `<span class="rep-camp-state">${state}</span>` : ""}</div>
+        <div class="rep-bar"><i style="width:${(k.spend_cents / top * 100).toFixed(1)}%;background:${colour}"></i></div>
         <div class="rep-camp-nums"><span>${esc(centsMoney(k.spend_cents, cur))}</span><span>${esc(count(k.link_clicks))} cliques</span>${res}</div>
       </div>`;
   };
@@ -1145,6 +1173,7 @@ function clientCard(name, camps, { since, until, lastSync, by }) {
         <p class="rep-period">${esc(since === until ? shortDay(since) : periodLabel(since, until))}${until >= todayISO() ? (since === until ? " · hoje" : " · até hoje") : ""}</p>
       </header>
       <div class="rep-tiles">${tiles}</div>
+      ${dailyChart(camps, col, same, cur, since, until)}
       <section class="rep-camps"><span class="rep-label">Investimento por campanha</span>${camps.map(row).join("")}</section>
       ${repFoot(lastSync, by)}
     </article>`;
@@ -1161,6 +1190,8 @@ async function viewClientReport(query, id) {
   const camps = (doc.clients[0]?.campaigns || []).filter((k) => k.spend_cents > 0)
     .sort((a, b) => b.spend_cents - a.spend_cents || a.name.localeCompare(b.name, "pt-BR"));
   const off = new Set();  // the campaigns left out with their chip
+  // a campaign keeps its colour when another is left out
+  const colours = new Map(camps.map((k, i) => [k.id, CAMP_COLOURS[i % CAMP_COLOURS.length]]));
   const wa = waUrl(c.whatsapp);
   const who = firstName(c.contact);
   const text = `Olá${who ? `, ${who}` : ""}! Segue o relatório das suas campanhas (${periodLabel(since, until)}), com o andamento até agora. Qualquer dúvida, é só me chamar.`;
@@ -1177,7 +1208,7 @@ async function viewClientReport(query, id) {
     <div id="repbox">${camps.length ? "" : `<div class="empty">Nenhuma campanha de ${esc(c.name)} teve investimento no período.</div>`}</div>
   </div>`;
   if (!camps.length) return;
-  const card = () => { $("#repbox").innerHTML = clientCard(c.name, camps.filter((k) => !off.has(k.id)), { since, until, lastSync: doc.last_sync, by: firstName(ME.name) }); };
+  const card = () => { $("#repbox").innerHTML = clientCard(c.name, camps.filter((k) => !off.has(k.id)), colours, { since, until, lastSync: doc.last_sync, by: firstName(ME.name) }); };
   card();
   const redraw = copyImageButton(`relatorio-${slug(c.name)}-${since}-${until}.png`);
   $("#repcamps")?.addEventListener("click", (e) => {

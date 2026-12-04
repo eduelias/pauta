@@ -873,6 +873,13 @@ def test_client_report_puts_every_campaign_with_spend_on_one_card(synced):
     )
     colours = {camps.nth(i).locator(".rep-bar i").get_attribute("style") for i in range(2)}
     assert len(colours) == 2, colours
+    # the chart: a column per day, a segment per campaign in its bar's colour. The two
+    # count different results, so the columns stack what each invested that day
+    daily = rep.locator(".rep-daily")
+    expect(daily.locator(".rep-label")).to_have_text("Investimento por dia")
+    expect(daily.locator("rect")).to_have_count(2 * t.day)
+    fills = {daily.locator("rect").nth(i).get_attribute("fill") for i in range(2 * t.day)}
+    assert {f"background:{f}" for f in fills} == {c.split(";")[1] for c in colours}, fills
     skin = camps.filter(has_text="Limpeza de pele novembro")
     expect(skin.locator(".rep-camp-res")).to_contain_text(f"{2 * t.day} {CONVERSATIONS}")
     expect(camps.filter(has_text="Botox outubro").locator(".rep-camp-res")).to_have_count(0)
@@ -902,6 +909,9 @@ def test_client_report_puts_every_campaign_with_spend_on_one_card(synced):
     expect(rep.locator(".rep-tile[data-tile='spend'] .rep-val")).to_have_text(f"R$ {brl(each)}")
     # one campaign left: its results are the client's
     expect(rep.locator(".rep-tile[data-tile='results'] .rep-val")).to_have_text(str(2 * t.day))
+    # and the chart counts its results per day: two conversations a day
+    expect(daily.locator(".rep-label")).to_have_text("Resultados por dia")
+    expect(daily.locator("rect")).to_have_count(t.day)
     # Voltar: the client's page, where Resumo do período links the report too
     page.get_by_role("link", name="Voltar ao cliente").click()
     expect(page.locator("#cname")).to_contain_text("Clínica Bem Estar")
