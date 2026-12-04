@@ -382,7 +382,10 @@ const balanceFlag = (c) => c.balance ? c.flags.find((f) => f.key === "balance") 
 const balanceMessage = (c) => balanceFlag(c) ? messageLink(c, "balance", "Avisar do saldo", "wa", balanceText(c)) : "";
 function clientMessages(c, doc) {
   const out = [balanceMessage(c)];
-  if (c.period.spend_cents > 0) out.push(messageLink(c, "summary", "Enviar resumo", "send", summaryText(c, doc.since, doc.until)));
+  if (c.period.spend_cents > 0) {
+    out.push(messageLink(c, "summary", "Enviar resumo", "send", summaryText(c, doc.since, doc.until)));
+    out.push(`<a class="oact" href="#/relatorio/cliente/${c.id}?since=${doc.since}&until=${doc.until}" title="Um relatório com todas as campanhas do cliente, para enviar como imagem">${icon("chart")}Relatório</a>`);
+  }
   return out.some(Boolean) ? `<div class="oacts">${out.join("")}</div>` : "";
 }
 // The Painel's card "Saldo acabando": the clients Visão geral flags for their balance (at
@@ -980,12 +983,14 @@ function reportCard(k, { since, until, keys, defs, lastSync, by }) {
         <p class="rep-period">${esc(since === until ? shortDay(since) : periodLabel(since, until))}${until >= today ? (since === until ? " · hoje" : " · até hoje") : ""}${k.state === "active" ? " · campanha ativa" : k.state === "paused" ? " · campanha pausada" : ended}</p>
       </header>
       <div class="rep-tiles">${keys.map(tile).join("")}</div>
-      <footer class="rep-foot">
-        <span>${lastSync ? `Dados da Meta de ${esc(stamp(lastSync).toLocaleDateString("pt-BR", { day: "numeric", month: "short" }).replace(".", ""))}` : "Dados da Meta"}${by ? ` · preparado por ${esc(by)}` : ""}</span>
-        <span class="rep-brand"><span class="logo" aria-hidden="true"></span>pauta</span>
-      </footer>
+      ${repFoot(lastSync, by)}
     </article>`;
 }
+// the card's last line: how fresh Meta's numbers are, who prepared it, the brand
+const repFoot = (lastSync, by) => `<footer class="rep-foot">
+        <span>${lastSync ? `Dados da Meta de ${esc(stamp(lastSync).toLocaleDateString("pt-BR", { day: "numeric", month: "short" }).replace(".", ""))}` : "Dados da Meta"}${by ? ` · preparado por ${esc(by)}` : ""}</span>
+        <span class="rep-brand"><span class="logo" aria-hidden="true"></span>pauta</span>
+      </footer>`;
 // "4 de dezembro": when a link stops opening (`expires` is a UTC stamp, shown as the local day)
 const validUntil = (expires) => stamp(expires).toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
 const stampDay = (s) => stamp(s).toLocaleDateString("pt-BR", { day: "numeric", month: "short" }).replace(".", "");
@@ -1067,10 +1072,15 @@ async function viewReport(query, id) {
       .then(() => { const href = waHref(); if (tab) tab.location.replace(href); else location.assign(href); })
       .catch((err) => { tab?.close(); toast(err.message, true); });
   });
-  // the image is drawn as soon as the card is on screen, so the tap on Copiar imagem has it
-  // ready (Safari takes a clipboard write only right after a tap)
-  const name = `relatorio-${slug(k.client_name)}-${slug(k.name)}-${since}-${until}.png`;
-  let shot = cardImage($("#rep")).catch((e) => e);
+  copyImageButton(`relatorio-${slug(k.client_name)}-${slug(k.name)}-${since}-${until}.png`);
+}
+// Copiar imagem for the #rep card on screen. The image is drawn as soon as the card is there,
+// so the tap has it ready (Safari takes a clipboard write only right after a tap); call the
+// function it returns after the card changes.
+function copyImageButton(name) {
+  let shot;
+  const draw = () => { shot = cardImage($("#rep")).catch((e) => e); };
+  draw();
   $("#copyimg").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -1092,5 +1102,92 @@ async function viewReport(query, id) {
       }
     } catch (err) { toast(`Não deu para copiar: ${err.message}`, true); }
     btn.disabled = false;
+  });
+  return draw;
+}
+
+// ---------- relatório do cliente (every campaign that spent, on one card) -------------------
+
+// The team's ask (2026-12-04): one print for the client instead of one per campaign. The
+// totals as tiles (Resultados only when the campaigns count the same thing, as on Visão
+// geral), then a bar per campaign in its own colour, the biggest spend first. A chip per
+// campaign leaves one off the card. No public link: report_link is per campaign.
+const CAMP_COLOURS = ["#5b45ff", "#ff7a45", "#12b886", "#f59f00", "#e64980", "#228be6", "#7950f2", "#40c057"];
+function clientCard(name, camps, { since, until, lastSync, by }) {
+  const cur = camps[0].currency;
+  const sum = (f) => camps.reduce((n, k) => n + (k[f] || 0), 0);
+  const spend = sum("spend_cents");
+  const same = new Set(camps.map((k) => k.result_indicator)).size === 1 && camps.every((k) => k.results != null);
+  const results = same ? sum("results") : null;
+  // as on the campaign card: a long value ("R$ 123.456,78") takes the whole row
+  const tile = (key, label, value, sub, hero) => `<section class="rep-tile ${hero ? "hero" : value.length > 10 ? "wide" : ""}" data-tile="${key}">
+      <span class="rep-label">${label}</span><b class="rep-val">${esc(value)}</b>${sub ? `<span class="rep-sub">${esc(sub)}</span>` : ""}</section>`;
+  const tiles = [
+    results != null ? tile("results", "Resultados", count(results), `${resultLabel(camps[0].result_indicator)}${results ? ` · ${centsMoney(Math.round(spend / results), cur)} cada` : ""}`, true) : "",
+    tile("spend", "Investimento", centsMoney(spend, cur), ""),
+    tile("leads", "Cliques no link", count(sum("link_clicks")), ""),
+  ].join("");
+  const top = Math.max(...camps.map((k) => k.spend_cents)) || 1;
+  const row = (k, i) => {
+    const col = CAMP_COLOURS[i % CAMP_COLOURS.length];
+    const state = k.state === "paused" ? "pausada" : k.state === "active" ? "" : "encerrada";
+    const res = k.results != null ? `<span class="rep-camp-res">${esc(`${count(k.results)} ${resultLabel(k.result_indicator)}`)}${k.cost_per_result_cents != null ? ` · ${esc(centsMoney(k.cost_per_result_cents, cur))} cada` : ""}</span>` : "";
+    return `<div class="rep-camp">
+        <div class="rep-camp-head"><span class="rep-dot" style="background:${col}"></span><b class="rep-camp-name">${esc(k.name)}</b>${state ? `<span class="rep-camp-state">${state}</span>` : ""}</div>
+        <div class="rep-bar"><i style="width:${(k.spend_cents / top * 100).toFixed(1)}%;background:${col}"></i></div>
+        <div class="rep-camp-nums"><span>${esc(centsMoney(k.spend_cents, cur))}</span><span>${esc(count(k.link_clicks))} cliques</span>${res}</div>
+      </div>`;
+  };
+  return `<article class="rep" id="rep">
+      <header class="rep-hero">
+        <span class="rep-kicker">Relatório do cliente</span>
+        <h1>${esc(name)}</h1>
+        <p class="rep-period">${esc(since === until ? shortDay(since) : periodLabel(since, until))}${until >= todayISO() ? (since === until ? " · hoje" : " · até hoje") : ""}</p>
+      </header>
+      <div class="rep-tiles">${tiles}</div>
+      <section class="rep-camps"><span class="rep-label">Investimento por campanha</span>${camps.map(row).join("")}</section>
+      ${repFoot(lastSync, by)}
+    </article>`;
+}
+
+async function viewClientReport(query, id) {
+  if (!metaVisible()) { location.hash = "#/"; return; }
+  const st = readPeriod(query);
+  const [since, until] = periodDates(st.p, st);
+  const [c, doc] = await Promise.all([
+    api("GET", `/api/clients/${id}`),
+    api("GET", `/api/campaigns?client=${id}&since=${since}&until=${until}`),
+  ]);
+  const camps = (doc.clients[0]?.campaigns || []).filter((k) => k.spend_cents > 0)
+    .sort((a, b) => b.spend_cents - a.spend_cents || a.name.localeCompare(b.name, "pt-BR"));
+  const off = new Set();  // the campaigns left out with their chip
+  const wa = waUrl(c.whatsapp);
+  const who = firstName(c.contact);
+  const text = `Olá${who ? `, ${who}` : ""}! Segue o relatório das suas campanhas (${periodLabel(since, until)}), com o andamento até agora. Qualquer dúvida, é só me chamar.`;
+  const share = wa
+    ? `<a class="btn" id="share" href="${esc(`${wa}?text=${encodeURIComponent(text)}`)}" target="_blank" rel="noopener">${icon("send")}Abrir conversa</a>`
+    : `<button class="btn" id="share" disabled title="O cliente não tem WhatsApp cadastrado">${icon("send")}Abrir conversa</button>`;
+  const hint = wa ? "" : `<p class="muted small" id="sharehint"><b>${esc(c.name)}</b> não tem WhatsApp cadastrado: <a href="#/cliente/${id}">cadastre o número</a> para abrir a conversa daqui.</p>`;
+  const chips = camps.length > 1 ? `<div class="chips" id="repcamps">${camps.map((k) => `<button type="button" class="chip on" data-k="${k.id}">${esc(k.name)}</button>`).join("")}</div>` : "";
+  app.innerHTML = `<div class="report">
+    <div class="report-tools">
+      <div class="row-gap"><a class="btn" href="#/cliente/${id}">${icon("back")}Voltar ao cliente</a>${camps.length ? `<button class="btn primary" id="copyimg">${icon("image")}Copiar imagem</button>${share}` : ""}</div>
+      ${camps.length ? chips + hint : ""}
+    </div>
+    <div id="repbox">${camps.length ? "" : `<div class="empty">Nenhuma campanha de ${esc(c.name)} teve investimento no período.</div>`}</div>
+  </div>`;
+  if (!camps.length) return;
+  const card = () => { $("#repbox").innerHTML = clientCard(c.name, camps.filter((k) => !off.has(k.id)), { since, until, lastSync: doc.last_sync, by: firstName(ME.name) }); };
+  card();
+  const redraw = copyImageButton(`relatorio-${slug(c.name)}-${since}-${until}.png`);
+  $("#repcamps")?.addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    const k = Number(chip.dataset.k);
+    if (!off.has(k) && off.size === camps.length - 1) { toast("O relatório precisa de ao menos uma campanha", true); return; }
+    off.has(k) ? off.delete(k) : off.add(k);
+    chip.classList.toggle("on", !off.has(k));
+    card();
+    redraw();
   });
 }

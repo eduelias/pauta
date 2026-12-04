@@ -18,6 +18,7 @@ const ROUTES = [
   [/^\/campanhas\/geral$/, viewOverview],
   [/^\/campanha\/(\d+)$/, viewCampaign],
   [/^\/relatorio\/(\d+)$/, viewReport],
+  [/^\/relatorio\/cliente\/(\d+)$/, viewClientReport],
   [/^\/publicacoes$/, viewPublishing],
   [/^\/publicacoes\/(nova|\d+)$/, viewPost],
   [/^\/configuracoes$/, viewSettings],

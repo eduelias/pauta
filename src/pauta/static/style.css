@@ -931,6 +931,17 @@ body.report .main { padding: 16px 12px 40px; max-width: none; }
 .rep-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 20px 18px; font-size: 12px; color: #6e6b78; }
 .rep-brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; letter-spacing: -.02em; color: #17161c; }
 .rep-brand .logo { width: 16px; height: 16px; border-radius: 5px; }
+/* Relatório do cliente: a bar per campaign, each in its own colour (fixed, like the card) */
+.rep-camps { padding: 4px 14px 14px; display: flex; flex-direction: column; gap: 12px; }
+.rep-camp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rep-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.rep-camp-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rep-camp-state { font-size: 11px; color: #6e6b78; }
+.rep-bar { height: 12px; border-radius: 6px; background: #f1efff; margin: 6px 0 4px; overflow: hidden; }
+.rep-bar i { display: block; height: 100%; border-radius: 6px; min-width: 4px; }
+.rep-camp-nums { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: #3a3843; }
+.rep-camp-nums span:first-child { font-weight: 700; color: #17161c; }
+.report-tools .chips { margin: 10px 0 0; }
 .chips-note { margin: -8px 0 8px; }
 /* the card inside the image: what body gives it on the page */
 .shot { font: 15px/1.5 "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
