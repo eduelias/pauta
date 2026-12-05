@@ -918,6 +918,45 @@ def test_client_report_puts_every_campaign_with_spend_on_one_card(synced):
     expect(page.locator("#cresumo .oacts a", has_text="Relatório")).to_have_count(1)
 
 
+def test_client_report_follows_the_theme_and_its_image_stays_light(synced):
+    """The report screen in the app's colours: dark on a phone in dark mode, like the rest
+    of Pauta. The image the team sends is the light card whatever the phone's theme, so
+    every client gets the same one."""
+    base, store, laptop, clinic, bakery = synced
+    page = laptop.page
+    page.emulate_media(color_scheme="dark")
+    page.add_init_script(
+        "Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {"
+        " write: async (items) => { window.png = await items[0].getType('image/png'); } } });"
+    )
+    page.goto(f"{base}/#/relatorio/cliente/{clinic['id']}?p=this_month")
+    page.reload()  # the stub takes on a load, not on a new hash
+    rep = page.locator("#rep")
+    expect(rep.locator(".rep-camp")).to_have_count(2)
+
+    def bg(sel):
+        return page.eval_on_selector(sel, "e => getComputedStyle(e).backgroundColor")
+
+    assert bg("body") == "rgb(14, 14, 18)"  # --bg in dark
+    assert bg("#rep") == "rgb(23, 23, 29)"  # --surface in dark
+    assert bg("#rep .rep-tile") != "rgb(246, 245, 252)"
+    # the image: the card's own white beside its tiles, not the dark surface
+    page.locator("#copyimg").click()
+    expect(page.locator("#toast")).to_have_text("Imagem copiada: cole na conversa do WhatsApp")
+    pixel = page.evaluate(
+        """async () => {
+          const card = document.querySelector("#rep").getBoundingClientRect();
+          const tiles = document.querySelector("#rep .rep-tiles").getBoundingClientRect();
+          const img = await createImageBitmap(window.png);
+          const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+          const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0);
+          const k = img.width / card.width;
+          return [...ctx.getImageData(5 * k, (tiles.top - card.top + 20) * k, 1, 1).data];
+        }"""
+    )
+    assert pixel == [255, 255, 255, 255], pixel
+
+
 def test_visao_geral_every_client_on_one_row(synced):
     """The second tab (docs/campaign-overview-spec.md): one row per client in the server's
     order (the ones that need a look first), its alerts as chips, the balance with the days

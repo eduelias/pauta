@@ -10,6 +10,13 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Changed
+
+- **Os relatórios seguem o tema da Pauta.** A tela do relatório (da campanha e do cliente) e
+  a cópia do cliente ficam escuras quando o celular está no modo escuro, como o resto do
+  app. A imagem copiada para o WhatsApp e a impressão continuam no cartão claro, para todo
+  cliente receber o mesmo.
+
 ## [1.21.0] - 2026-12-04
 
 ### Added
