@@ -168,3 +168,38 @@ def test_markup_in_the_teams_data_is_shown_as_text(signed_in, live):
     expect(page.locator("#modal h2")).to_have_text(f"Excluir {MARKUP}?")
     expect(page.locator("#modal input[name=confirm]")).to_have_attribute("placeholder", MARKUP)
     expect(grown).to_have_count(0)
+
+
+LINK = "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" + "x" * 60
+
+
+def test_long_links_do_not_widen_a_phone_screen(signed_in, live):
+    """The team pastes Drive and Meta links into requests and clients (one unbroken word of
+    100+ characters), and some client names are long. On a phone both wrap inside their card
+    instead of pushing the page sideways."""
+    base, open_device = signed_in
+    store = live[2]
+    name = "Clínica Odontológica Sorriso Perfeito Unidade Centro"  # names this long exist
+    store.save_client({"name": name, "ads_page": LINK, "drive_url": LINK, "notes": LINK}, 1)
+    store.update_request(
+        1,
+        {
+            "what": f"Ver {LINK} e trocar",
+            "creatives_url": LINK,
+            "campaign_url": LINK,
+            "notes": LINK,
+            "client": 1,
+        },
+        None,
+    )
+    store.comment(1, LINK, None)
+    page = open_device(viewport={"width": 390, "height": 844}, is_mobile=True).page
+    for route in (*SCREENS, "#/pedidos?f=all"):
+        page.goto(f"{base}/{route}")
+        expect(page.locator("#app > .fadein")).to_have_count(1)
+        # the board scrolls sideways on purpose; a zoomed-out phone hides scrollWidth, so edges
+        past = page.evaluate(
+            "[...document.querySelectorAll('main *')].filter(e =>"
+            " e.getBoundingClientRect().right > 391 && !e.closest('.board-wrap')).length"
+        )
+        assert past == 0, f"{route}: {past} elements run past a 390px phone"

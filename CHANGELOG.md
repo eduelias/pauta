@@ -10,6 +10,13 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Nada mais vaza para a direita no celular.** Um link colado num pedido ou num cliente (do
+  Drive, do Meta) e nomes de cliente longos esticavam o cartão além da tela, e era preciso
+  rolar para o lado para ver o fim (o status, em Pedidos). Agora o link e o nome quebram
+  dentro do cartão, no Painel, em Pedidos, na página do pedido e na do cliente.
+
 ## [1.22.0] - 2026-12-06
 
 ### Changed
