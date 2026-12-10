@@ -10,6 +10,14 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Changed
+
+- **A Pauta pede menos à Meta.** O alcance dos períodos que já terminaram (Ontem, Últimos 7
+  e 30 dias, Mês passado) é lido de novo a cada seis horas, não a cada hora; Este mês e Hoje
+  continuam de hora em hora. Entre 01:00 e 06:00 (horário de São Paulo, `PAUTA_TZ`) a
+  sincronização roda a cada três horas. Juntas, as duas mudanças cortam perto de um terço das
+  chamadas diárias à Meta.
+
 ## [1.22.1] - 2026-12-07
 
 ### Fixed

@@ -139,6 +139,10 @@ DEFAULT_TZ = "America/Sao_Paulo"
 DEFAULT_PERIOD_DAYS = 30  # Ads Manager's own default period: "Últimos 30 dias", yesterday back
 REACH_SECONDS = 3600  # a period's reach per campaign is answered from memory this long...
 REACH_STALE_SECONDS = 24 * 3600  # ...and, while Meta is read again behind it, up to this long
+# a period that ended before today (4 of Campanhas' 6 quick periods) barely moves: its reach
+# is fresh this long, so the hourly pass doesn't read it every hour (Meta's late data for
+# yesterday still comes in on a later read the same day)
+REACH_PAST_SECONDS = 6 * 3600
 HISTORY_MONTHS = 37  # Meta keeps this much insight history
 MAX_PAGES = 200  # paging stops here whatever Meta says: never loop forever
 LEGACY = "legacy"  # the business "id" of a pre-connection token file without one
@@ -228,15 +232,20 @@ def local_today(tz_name: str, now: datetime | None = None) -> date:
     """Today in the ad account's time zone (`timezone_name` as Meta reports it, e.g.
     "America/Sao_Paulo"); an empty or unknown name falls back to `PAUTA_TZ`, then
     `DEFAULT_TZ`, then UTC."""
+    return local_now(tz_name, now).date()
+
+
+def local_now(tz_name: str, now: datetime | None = None) -> datetime:
+    """`now` (a naive one is the server's local time) in that zone, as `local_today`."""
     now = now or _now()
     for name in (tz_name, os.environ.get("PAUTA_TZ", ""), DEFAULT_TZ):
         if not name:
             continue
         try:
-            return now.astimezone(ZoneInfo(str(name))).date()
+            return now.astimezone(ZoneInfo(str(name)))
         except (KeyError, ValueError, OSError):
             continue
-    return now.astimezone(UTC).date()
+    return now.astimezone(UTC)
 
 
 def results_of(row: dict, objective: str = "") -> tuple[int | None, str]:
@@ -1176,7 +1185,8 @@ class Meta:
     ) -> dict[str, int]:
         """The period's reach per campaign ({meta_id: people}) for (account_id, meta_id)
         pairs: one batched read per portfolio, with its token, answered from memory for an
-        hour per (account, period). After the hour the last numbers answer at once (up to
+        hour per (account, period), six for a period that ended before `today` (the team's
+        day when not given). After that the last numbers answer at once (up to
         a day old) while Meta is read again on a thread of its own; `stale=False` (the
         hourly sync, a refresh) waits for Meta. A period never read waits for Meta here:
         a page asks `reach_served` instead. Reach doesn't add over days, so this is the
@@ -1186,7 +1196,8 @@ class Meta:
         if since > until or not pairs:
             return {}
         by_account = self._by_account(pairs)
-        out, kept, todo, behind = self._reach_known(by_account, since, until, stale)
+        ended = until < (today or local_today(""))
+        out, kept, todo, behind = self._reach_known(by_account, since, until, stale, ended)
         if not todo:
             if behind:
                 out.update(kept)
@@ -1214,7 +1225,8 @@ class Meta:
         if since > until or not pairs:
             return {}, False
         by_account = self._by_account(pairs)
-        out, kept, todo, behind = self._reach_known(by_account, since, until, True)
+        ended = until < (today or local_today(""))
+        out, kept, todo, behind = self._reach_known(by_account, since, until, True, ended)
         out.update(kept)
         now = time.time()
         with self._lock:
@@ -1241,9 +1253,15 @@ class Meta:
         return [(a, m) for a, m in pairs if _digits(a) in aids]
 
     def _reach_known(
-        self, by_account: dict[str, list[str]], since: date, until: date, stale: bool
+        self,
+        by_account: dict[str, list[str]],
+        since: date,
+        until: date,
+        stale: bool,
+        ended: bool = False,
     ) -> tuple[dict[str, int], dict[str, int], list[str], list[str]]:
-        """What memory says of a period: the answers under an hour old, the older ones
+        """What memory says of a period: the answers under an hour old (REACH_PAST_SECONDS
+        for a period that `ended` before today), the older ones
         still worth showing (`stale`, up to a day), the accounts with nothing to answer
         from, and the accounts those older answers belong to (to be read again behind)."""
         now = time.time()
@@ -1258,7 +1276,7 @@ class Meta:
                     todo.append(aid)
                     continue
                 age = now - hit[0]
-                if age < REACH_SECONDS:
+                if age < (REACH_PAST_SECONDS if ended else REACH_SECONDS):
                     out.update({m: hit[1][m] for m in ids if hit[1][m] is not None})
                 elif stale and age < REACH_STALE_SECONDS:
                     kept.update({m: hit[1][m] for m in ids if hit[1][m] is not None})

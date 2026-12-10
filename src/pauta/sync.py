@@ -23,10 +23,11 @@ scheduled pass tries again). Each connection gets its
 the pass has no new numbers for and why (Visão geral marks their clients, no others).
 `Scheduler` runs it in a daemon
 thread from `pauta serve`: a first pass a minute after start, then hourly over today and
-yesterday, and nightly after 03:10 over the last 28 days (conversions keep arriving for up
-to 28 days after a click). "Today" is each ad account's own day (`timezone_name` from
-Meta, `meta.local_today`), not the server's: du7 runs on CET, and in the evening in Brazil
-a server-local today is already tomorrow. `pauta meta sync` runs one pass from the shell.
+yesterday (every three hours from 01:00 to 06:00 in the team's zone), and nightly after
+03:10 over the last 28 days (conversions keep arriving for up to 28 days after a click).
+"Today" is each ad account's own day (`timezone_name` from Meta, `meta.local_today`), not
+the server's: du7 runs on CET, and in the evening in Brazil a server-local today is already
+tomorrow. `pauta meta sync` runs one pass from the shell.
 
 One pass at a time: `run` takes a module lock without waiting and a second caller (the
 scheduler's tick while "Atualizar agora" runs, or the other way round) gets `BUSY` (409)
@@ -45,11 +46,21 @@ from datetime import time as dtime
 
 from . import obs, overview
 from .db import CAMPAIGN_STATES, Store
-from .meta import DEFAULT_PERIOD_DAYS, LEGACY, NOT_CONNECTED, Meta, MetaError, local_today
+from .meta import (
+    DEFAULT_PERIOD_DAYS,
+    LEGACY,
+    NOT_CONNECTED,
+    Meta,
+    MetaError,
+    local_now,
+    local_today,
+)
 
 HOURLY_DAYS = 2
 NIGHTLY_DAYS = 28
 HOURLY_MINUTES = 60
+QUIET_HOURS = range(1, 6)  # 01:00 to 06:00 in the team's zone: ads barely spend...
+QUIET_MINUTES = 180  # ...so the hourly pass runs this often then
 NIGHTLY_AFTER = dtime(3, 10)
 SYNC_FAILED = "a sincronização falhou; veja o log"
 FIRST_RUN_SECONDS = 60
@@ -336,10 +347,13 @@ def _sync_account(store, meta, aid, bid, since, today, fetched, out, done) -> No
 
 def due(now: datetime, last_hourly: datetime | None, last_nightly: datetime | None) -> set[str]:
     """Which passes are due at `now` (the server's local time): 'hourly' an hour after the
-    last one (or never run), 'nightly' once a day after 03:10. The trigger is server-local;
-    the days each pass covers are the accounts' own (`run` without `today`)."""
+    last one (or never run), every three during the team's night (QUIET_HOURS in PAUTA_TZ),
+    'nightly' once a day after 03:10. The trigger is server-local; the days each pass covers
+    are the accounts' own (`run` without `today`)."""
     out = set()
-    if last_hourly is None or now - last_hourly >= timedelta(minutes=HOURLY_MINUTES):
+    quiet = local_now("", now).hour in QUIET_HOURS
+    every = timedelta(minutes=QUIET_MINUTES if quiet else HOURLY_MINUTES)
+    if last_hourly is None or now - last_hourly >= every:
         out.add("hourly")
     if now.time() >= NIGHTLY_AFTER and (last_nightly is None or last_nightly.date() != now.date()):
         out.add("nightly")
