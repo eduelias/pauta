@@ -10,6 +10,8 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+## [1.22.2] - 2026-12-10
+
 ### Changed
 
 - **A Pauta pede menos à Meta.** O alcance dos períodos que já terminaram (Ontem, Últimos 7
@@ -1043,7 +1045,8 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.22.1...HEAD
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.22.2...HEAD
+[1.22.2]: https://github.com/eduelias/pauta/compare/v1.22.1...v1.22.2
 [1.22.1]: https://github.com/eduelias/pauta/compare/v1.22.0...v1.22.1
 [1.22.0]: https://github.com/eduelias/pauta/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/eduelias/pauta/compare/v1.20.0...v1.21.0
