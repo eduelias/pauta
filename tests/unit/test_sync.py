@@ -248,7 +248,7 @@ def test_run_uses_each_accounts_day(team, monkeypatch):
 
 
 def test_due():
-    t = datetime(2026, 10, 20, 10, 0)
+    t = datetime(2026, 10, 20, 10, 0, tzinfo=UTC)  # 07:00 in São Paulo: not its night
     assert sync.due(t, None, t) == {"hourly"}
     assert sync.due(t, t - timedelta(minutes=59), t) == set()
     assert sync.due(t, t - timedelta(minutes=60), t) == {"hourly"}
@@ -259,6 +259,23 @@ def test_due():
     early = datetime(2026, 10, 20, 2, 0)
     assert sync.due(early, early, None) == set()
     assert sync.due(datetime(2026, 10, 20, 3, 10), None, None) == {"hourly", "nightly"}
+
+
+def test_due_at_night_in_the_accounts_zone_every_three_hours(monkeypatch):
+    """01:00 to 06:00 in São Paulo (the team's zone, PAUTA_TZ) hardly moves the numbers:
+    the hourly pass runs every three hours then. du7's clock is CET, four hours ahead."""
+    monkeypatch.delenv("PAUTA_TZ", raising=False)
+    night = datetime(2026, 12, 10, 5, 0, tzinfo=UTC)  # 02:00 in São Paulo
+    assert sync.due(night, night - timedelta(minutes=60), night) == set()
+    assert sync.due(night, night - timedelta(minutes=179), night) == set()
+    assert sync.due(night, night - timedelta(minutes=180), night) == {"hourly"}
+    assert sync.due(night, None, night) == {"hourly"}  # a restart still runs one at once
+    morning = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)  # 06:00: hourly again
+    assert sync.due(morning, morning - timedelta(minutes=60), morning) == {"hourly"}
+    evening = datetime(2026, 12, 10, 3, 59, tzinfo=UTC)  # 00:59
+    assert sync.due(evening, evening - timedelta(minutes=60), evening) == {"hourly"}
+    monkeypatch.setenv("PAUTA_TZ", "Europe/Amsterdam")  # 06:00 there: hourly
+    assert sync.due(night, night - timedelta(minutes=60), night) == {"hourly"}
 
 
 def test_scheduler_ticks(team, monkeypatch, caplog):

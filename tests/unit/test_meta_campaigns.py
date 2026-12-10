@@ -240,6 +240,30 @@ def test_reach_is_per_period_and_cached(linked, fake_meta):
     assert linked.reach([], since, until) == {} and linked.reach(pairs, until, since) == {}
 
 
+def test_a_period_that_ended_is_read_again_after_hours_not_every_hour(linked, fake_meta):
+    """Four of Campanhas' six quick periods end yesterday: the hourly pass reads them
+    again only when they are REACH_PAST_SECONDS old. A period with today in it, hourly."""
+    pairs = [("111", "23850001")]
+    past = (TODAY - timedelta(days=7), TODAY - timedelta(days=1))
+    current = (TODAY.replace(day=1), TODAY)
+
+    def age(seconds):
+        for key in list(linked._reach):
+            linked._reach[key] = (linked._reach[key][0] - seconds, linked._reach[key][1])
+
+    for since, until in (past, current):
+        linked.reach(pairs, since, until, today=TODAY, stale=False)
+    assert fake_meta.calls.count("POST /") == 2
+    age(3601)
+    linked.reach(pairs, *past, today=TODAY, stale=False)
+    assert fake_meta.calls.count("POST /") == 2  # ended: still fresh
+    linked.reach(pairs, *current, today=TODAY, stale=False)
+    assert fake_meta.calls.count("POST /") == 3  # today in it: read again
+    age(meta_mod.REACH_PAST_SECONDS - 3600)
+    linked.reach(pairs, *past, today=TODAY, stale=False)
+    assert fake_meta.calls.count("POST /") == 4
+
+
 def test_reach_one_account_failing_is_left_out(linked, fake_meta):
     since, until = date(2026, 10, 10), TODAY
     fake_meta.fail_insights.add("222")  # the account-level flag; campaign level is separate
