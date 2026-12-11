@@ -2,13 +2,12 @@
 lets a signed-in person (or an admin, for them) make a passkey for the same account on the new
 domain."""
 
-import sqlite3
 import time
 
 import pytest
 
+import pg
 from pauta.auth import MOVE_LINK_DAYS, MOVE_SECONDS, Auth, AuthError
-from pauta.db import Store
 from softpasskey import SoftPasskey
 
 NEW, OLD = "https://app.pauta.cc", "https://pauta.example"
@@ -99,15 +98,14 @@ def test_move_links_expire_and_die_with_the_account(store, moving):
     acc, _ = join_old(moving)
     token, _ = moving.create_move(acc["id"])
     opts = moving.register_options(move=token, rp_id="pauta.cc")
-    with store.db() as db:
+    with pg.control() as db:
         db.execute("UPDATE invite SET expires=0")
     assert moving.move_info(token) is None
     with pytest.raises(AuthError, match="expirou"):  # expired between options and verify
         moving.register_verify(opts["flow"], SoftPasskey("pauta.cc", NEW).create(opts["options"]))
 
     token, _ = moving.create_move(acc["id"])
-    with store.db() as db:
-        db.execute("UPDATE account SET disabled=1 WHERE id=?", (acc["id"],))
+    pg.set_member(acc["id"], disabled=1)
     assert moving.move_info(token) is None
     assert moving.move_info("not-a-token") is None
     with pytest.raises(AuthError, match="desativada"):  # nor can a new one be made
@@ -141,7 +139,7 @@ def test_a_self_made_link_lasts_minutes_and_ends_with_the_sessions(store, moving
     moving.end_sessions(acc["id"])
     assert moving.move_info(mine) is None  # expired, not deleted: the row says so
     assert moving.move_info(theirs) == {"name": "Renato", "to": "app.pauta.cc"}
-    with store.db() as db:
+    with pg.control() as db:
         rows = db.execute("SELECT created_by, expires FROM invite WHERE account=?", (acc["id"],))
         assert {(r[0], r[1] == 0) for r in rows} == {(acc["id"], True), (admin, False)}
     # the admin signing out touches none of them
@@ -151,10 +149,7 @@ def test_a_self_made_link_lasts_minutes_and_ends_with_the_sessions(store, moving
 
 
 def add_admin(store, name="Edu"):
-    with store.db() as db:
-        return db.execute(
-            "INSERT INTO account(name, handle, is_admin) VALUES (?, ?, 1)", (name, f"h-{name}")
-        ).lastrowid
+    return pg.member(name, is_admin=1)
 
 
 def test_a_move_link_is_not_an_invite_and_an_invite_is_not_a_move_link(store, moving):
@@ -171,36 +166,12 @@ def test_a_move_link_is_not_an_invite_and_an_invite_is_not_a_move_link(store, mo
 
 def test_old_passkeys_learn_their_domain_when_used(store, moving):
     acc, key = join_old(moving)
-    with store.db() as db:
+    with pg.control() as db:
         db.execute("UPDATE passkey SET rp_id=''")  # as created by 1.5 and older
     assert store.members()[0]["domains"] == []
     opts = moving.login_options("pauta.example")
     moving.login_verify(opts["flow"], key.get(opts["options"], ""))
     assert domains(store, acc["id"]) == ["pauta.example"]
-
-
-def test_a_database_from_before_the_move_gets_the_column(tmp_path):
-    path = tmp_path / "old.db"
-    with sqlite3.connect(path) as db:
-        db.executescript(
-            "CREATE TABLE account (id INTEGER PRIMARY KEY, name TEXT NOT NULL, "
-            "handle TEXT NOT NULL UNIQUE, is_admin INTEGER NOT NULL DEFAULT 0, "
-            "disabled INTEGER NOT NULL DEFAULT 0, created TEXT);"
-            "CREATE TABLE passkey (id TEXT PRIMARY KEY, account INTEGER NOT NULL, "
-            "public_key BLOB NOT NULL, sign_count INTEGER NOT NULL DEFAULT 0, transports TEXT, "
-            "created TEXT, last_used TEXT);"
-            "INSERT INTO account(id, name, handle) VALUES (1, 'Ana', 'h');"
-            "INSERT INTO passkey(id, account, public_key) VALUES ('k', 1, x'00');"
-            "CREATE TABLE invite (token_hash TEXT PRIMARY KEY, admin INTEGER NOT NULL DEFAULT 0, "
-            "max_uses INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, expires REAL NOT NULL, "
-            "created_by INTEGER, created TEXT);"
-        )
-    db.close()
-    store = Store(path)
-    with store.db() as conn:
-        assert conn.execute("SELECT rp_id FROM passkey").fetchone()[0] == ""
-        assert "account" in {r[1] for r in conn.execute("PRAGMA table_info(invite)")}
-    assert store.members()[0]["domains"] == []
 
 
 def test_the_app_lives_on_a_subdomain_of_its_passkey_domain(store, moving):

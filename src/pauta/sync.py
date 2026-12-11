@@ -44,7 +44,7 @@ import time
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
 
-from . import obs, overview
+from . import obs, overview, scope
 from .db import CAMPAIGN_STATES, Store
 from .meta import (
     DEFAULT_PERIOD_DAYS,
@@ -137,7 +137,7 @@ def start(store: Store, meta: Meta, *, days: int) -> threading.Thread:
         finally:
             _lock.release()
 
-    thread = threading.Thread(target=work, name="meta-sync-now", daemon=True)
+    thread = scope.thread(work, name="meta-sync-now")
     try:
         thread.start()
     except BaseException:  # can't start new thread: the lock must not stay held forever
@@ -373,7 +373,7 @@ class Scheduler:
             now if now.time() >= NIGHTLY_AFTER else now - timedelta(days=1)
         )
         self._stop = threading.Event()
-        self.thread = threading.Thread(target=self._loop, name="meta-sync", daemon=True)
+        self.thread = scope.thread(self._loop, name="meta-sync")
 
     def start(self) -> None:
         self.thread.start()

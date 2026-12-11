@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from urllib.parse import unquote
 
-from .. import obs
+from .. import obs, scope
 from ..onedrive import DriveError
 from . import ID, SENT, Reply
 
@@ -73,7 +73,7 @@ def install(route, store, auth, drive, meta):
             with contextlib.suppress(DriveError, OSError):  # no thumbnail yet: the page asks
                 _cached_thumbnail(fid, item["id"])
 
-        threading.Thread(target=work, name="thumb-warm", daemon=True).start()
+        scope.thread(work, name="thumb-warm").start()
 
     def _forget_thumbnail(fid: int) -> None:
         for p in thumbs.glob(f"{fid}.*"):

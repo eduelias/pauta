@@ -7,6 +7,7 @@ import time
 import pytest
 from playwright.sync_api import expect
 
+import pg
 from pauta import cli
 
 pytestmark = pytest.mark.e2e
@@ -17,10 +18,7 @@ def signed_in(live, monkeypatch, device):
     base, auth, store = live
     monkeypatch.setenv("PAUTA_STATE_DIR", str(store.path.parent))
     cli.main(["demo"])
-    with store.db() as conn:
-        aid = conn.execute(
-            "INSERT INTO account(name, handle, is_admin) VALUES ('Renato Lima', 'h', 1)"
-        ).lastrowid
+    aid = pg.member("Renato Lima", is_admin=1)
     value = auth.make_cookie(aid, secure=False).split(";")[0].split("=", 1)[1]
     d = device(viewport={"width": 390, "height": 844}, is_mobile=True)
     d.context.add_cookies([{"name": "pauta_session", "value": value, "url": base}])

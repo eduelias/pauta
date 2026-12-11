@@ -1,33 +1,22 @@
 """The fixes from the October 2026 security review: one test per way in that was closed."""
 
-import contextlib
 import json
 import os
 import socket
-import sqlite3
-import threading
 import time
+from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
 
+import pg
 from fakemeta import fetch
+from pauta import scope
 from pauta import server as server_mod
 from pauta.auth import Auth, AuthError
-from pauta.db import SCHEMA_VERSION, Invalid, Store
+from pauta.db import Invalid
 from pauta.ratelimit import RateLimiter
 from softpasskey import ORIGIN, RP_ID, SoftPasskey, call, join, login, start
-
-
-@contextlib.contextmanager
-def raw(path):
-    """A plain connection that is committed and closed: sqlite3's own `with` only commits."""
-    conn = sqlite3.connect(path)
-    try:
-        with conn:
-            yield conn
-    finally:
-        conn.close()
 
 
 def send_raw(base, data: bytes, wait: float = 5) -> bytes:
@@ -46,24 +35,12 @@ def send_raw(base, data: bytes, wait: float = 5) -> bytes:
 def test_the_signing_key_is_not_in_the_database(store, auth):
     key = f"{store.path}.session-key"
     assert os.stat(key).st_mode & 0o777 == 0o600
-    with raw(store.path) as db:
+    with store.db() as db:
         assert not db.execute("SELECT 1 FROM meta WHERE key='session_secret'").fetchone()
 
 
-def test_an_old_database_loses_its_key_and_everyone_signs_in_again(tmp_path):
-    db = tmp_path / "pauta.db"
-    Store(db)
-    with raw(db) as conn:  # how 1.2 kept it
-        conn.execute("INSERT INTO meta(key, value) VALUES ('session_secret', 'old-secret')")
-    a = Auth(Store(db), enabled=True)
-    assert a.secret != b"old-secret"
-    with raw(db) as conn:
-        assert not conn.execute("SELECT 1 FROM meta WHERE key='session_secret'").fetchone()
-
-
-def test_a_damaged_key_file_stops_the_app(tmp_path):
-    store = Store(tmp_path / "pauta.db")
-    (tmp_path / "pauta.db.session-key").write_text("short\n")
+def test_a_damaged_key_file_stops_the_app(store):
+    Path(f"{store.path}.session-key").write_text("short\n")
     with pytest.raises(RuntimeError, match="too short"):
         Auth(store, enabled=True)
 
@@ -104,13 +81,13 @@ def test_a_single_use_invite_cant_be_raced(auth, store):
         except AuthError:
             refused.append(flow)
 
-    threads = [threading.Thread(target=go, args=t) for t in tries]
+    threads = [scope.thread(go, *t) for t in tries]  # each joins in this test's scope
     for t in threads:
         t.start()
     for t in threads:
         t.join()
     assert len(joined) == 1 and len(refused) == 7
-    with store.db() as db:
+    with pg.control() as db:
         assert db.execute("SELECT COUNT(*) FROM account").fetchone()[0] == 1
         assert tuple(db.execute("SELECT uses, max_uses FROM invite").fetchone()) == (1, 1)
 
@@ -163,9 +140,7 @@ def test_admin_flags_must_be_true_or_false(team):
 
 
 def test_the_team_always_keeps_an_active_admin(store, auth):
-    with store.db() as db:
-        a = db.execute("INSERT INTO account(name, handle, is_admin) VALUES ('A','a',1)").lastrowid
-        b = db.execute("INSERT INTO account(name, handle, is_admin) VALUES ('B','b',1)").lastrowid
+    a, b = pg.member("A", is_admin=1), pg.member("B", is_admin=1)
     auth.set_member(b, is_admin=False, by=a)  # two admins: fine
     with pytest.raises(AuthError, match="pelo menos um"):
         auth.set_member(a, is_admin=False, by=b)  # b isn't admin any more, but the rule holds
@@ -254,24 +229,6 @@ def test_huge_ids_are_400_not_500(team):
         assert call(f"{base}/api/requests", body, piero)[0] == 400, field
 
 
-def test_schema_v3_gets_session_generations(tmp_path):
-    path = tmp_path / "old.db"
-    with raw(path) as db:
-        db.execute(
-            "CREATE TABLE account (id INTEGER PRIMARY KEY, name TEXT NOT NULL, "
-            "handle TEXT NOT NULL UNIQUE, email TEXT NOT NULL DEFAULT '', "
-            "is_admin INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, "
-            "created TEXT NOT NULL DEFAULT (datetime('now')))"
-        )
-        db.execute("INSERT INTO account(name, handle) VALUES ('Ana', 'h')")
-    store = Store(path)
-    with store.db() as db:
-        assert db.execute("SELECT session_gen FROM account").fetchone()[0] == 0
-        assert db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0] == str(
-            SCHEMA_VERSION
-        )
-
-
 # ---- HTTP ----------------------------------------------------------------------------------
 
 
@@ -287,7 +244,7 @@ def test_more_security_headers(site):
 def test_bad_content_length_is_400(site, length):
     base, _, _ = site
     head = (
-        f"POST /api/passkey/login/options HTTP/1.0\r\nOrigin: {ORIGIN}\r\n"
+        f"POST /api/passkey/login/options HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: {ORIGIN}\r\n"
         f"Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n{{}}"
     )
     assert send_raw(base, head.encode()).startswith(b"HTTP/1.0 400")
@@ -313,7 +270,7 @@ def tight(store, monkeypatch):
 
 def test_a_stalled_body_is_dropped(tight):
     head = (
-        f"POST /api/logout HTTP/1.0\r\nOrigin: {ORIGIN}\r\n"
+        f"POST /api/logout HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: {ORIGIN}\r\n"
         "Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{"
     )
     start_at = time.monotonic()
@@ -324,7 +281,7 @@ def test_a_stalled_body_is_dropped(tight):
 def test_a_body_has_a_total_time_however_it_arrives(tight, monkeypatch):
     monkeypatch.setattr(server_mod, "BODY_SECONDS", 0.5)
     head = (
-        f"POST /api/logout HTTP/1.0\r\nOrigin: {ORIGIN}\r\n"
+        f"POST /api/logout HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: {ORIGIN}\r\n"
         "Content-Type: application/json\r\nContent-Length: 100\r\n\r\n"
     )
     u = urlparse(tight)
@@ -343,7 +300,7 @@ def test_a_body_has_a_total_time_however_it_arrives(tight, monkeypatch):
 def test_a_body_in_two_pieces_is_read_whole(tight):
     body = b'{"name": "Alfa"}'
     head = (
-        f"POST /api/logout HTTP/1.0\r\nOrigin: {ORIGIN}\r\n"
+        f"POST /api/logout HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: {ORIGIN}\r\n"
         f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
     )
     u = urlparse(tight)

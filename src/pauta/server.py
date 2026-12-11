@@ -16,14 +16,15 @@ import logging
 import mimetypes
 import os
 import re
-import sqlite3
 import threading
 import time
 import traceback
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlsplit
+
+import psycopg
 
 from . import __version__, assets, obs, sync
 from .auth import Auth, AuthError
@@ -51,6 +52,7 @@ from .routes import (
     usage,
 )
 from .routes import push as push_routes
+from .scope import Denied, Scope, acting
 
 STATIC = assets.STATIC
 MAX_BODY = 256 * 1024
@@ -108,6 +110,8 @@ def make_handler(
     ig: Instagram | None = None,
     push: Push | None = None,
 ):
+    """The request handler. Its start-up reads the tenant's Meta and sync state, so the caller
+    runs it as that tenant's system scope (cli.py, the tests' fixtures)."""
     limiter = limiter or RateLimiter()
     metrics = metrics or obs.Metrics()
     drive = drive or OneDrive.from_env(store.path)
@@ -369,6 +373,26 @@ def make_handler(
                 return self._json(405, {"error": "método não permitido"})
             if public_page and method not in ("GET", "HEAD"):  # the page is read-only
                 return self._json(405, {"error": "método não permitido"})
+            tenant = self._tenant()
+            if tenant is None:  # an address no team is on
+                return self._json(404, {"error": "não encontrado"})
+            # who is asking is read as the system, and so is a reply's reload mark; a route
+            # runs as the person (below)
+            with acting(Scope(tenant, role="system")):
+                self._api(method, path, tenant, public_page)
+
+        def _tenant(self) -> int | None:
+            """The team this address belongs to (control.tenant_host), by the Host Caddy
+            passed on; its port does not count."""
+            try:
+                host = urlsplit(f"//{self.headers.get('Host') or ''}").hostname or ""
+            except ValueError:
+                return None
+            with acting(Scope(None, role="system")), store.db() as db:
+                row = db.execute("SELECT tenant FROM tenant_host WHERE host=?", (host,)).fetchone()
+            return row[0] if row else None
+
+        def _api(self, method: str, path: str, tenant: int, public_page: bool):
             try:
                 if method not in ("GET", "HEAD"):
                     self._check_origin()
@@ -391,7 +415,15 @@ def make_handler(
                     if access == "admin" and not viewer["is_admin"]:
                         raise Reply(403, {"error": "só para administradores"})
                     body = self._body() if method in ("POST", "PUT", "PATCH") and not raw else {}
-                    out = fn(self, viewer, body, *match.groups())
+                    # an open route (sign-in, the client's report) answers for the team as the
+                    # system; any other as the member, in their role (Part B)
+                    who = (
+                        Scope(tenant, role="system")
+                        if access == "open"
+                        else Scope(tenant, viewer["account"], viewer["role"])
+                    )
+                    with acting(who):
+                        out = fn(self, viewer, body, *match.groups())
                     if out is SENT:
                         return
                     if isinstance(out, tuple):
@@ -402,6 +434,9 @@ def make_handler(
                 raise Reply(404, {"error": "não encontrado"})
             except Reply as r:
                 self._json(r.status, r.doc)
+            except Denied:  # the database refused this role: a bug in a route, never a leak
+                obs.event("denied", logging.ERROR, route=self._label(path))
+                self._json(403, {"error": "sem permissão"})
             except (Invalid, AuthError) as e:
                 self._json(400, {"error": str(e)})
             except UnicodeEncodeError:  # half a character pair in a text: SQLite won't keep it
@@ -420,9 +455,9 @@ def make_handler(
             if method not in ("GET", "HEAD"):
                 return self._json(405, {"error": "método não permitido"})
             try:
-                with store.db() as db:
+                with acting(Scope(None, role="system")), store.db() as db:
                     db.execute("SELECT 1 FROM meta LIMIT 1").fetchone()
-            except sqlite3.Error:
+            except psycopg.Error:
                 return self._json(503, {"status": "error", "version": __version__})
             self._json(200, {"status": "ok", "version": __version__})
 
@@ -437,7 +472,7 @@ def make_handler(
             doc = {
                 "version": __version__,
                 **metrics.snapshot(),
-                "db": {"bytes": obs.file_bytes(store.path)},
+                "db": {"bytes": self._db_bytes()},
                 "backup": {"dir": backups, "newest_age_s": obs.newest_age(backups)}
                 if backups
                 else None,
@@ -449,6 +484,11 @@ def make_handler(
                 "meta": self._meta_metrics(),
             }
             self._json(200, doc)
+
+        @staticmethod
+        def _db_bytes() -> int:
+            with acting(Scope(None, role="system")), store.db() as db:
+                return db.execute("SELECT pg_database_size(current_database())").fetchone()[0]
 
         @staticmethod
         def _meta_metrics() -> dict:

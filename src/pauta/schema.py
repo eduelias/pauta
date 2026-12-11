@@ -67,7 +67,9 @@ CREATE TABLE control.invite (
 CREATE TABLE control.membership (
     account BIGINT NOT NULL REFERENCES control.account(id) ON DELETE CASCADE,
     tenant BIGINT NOT NULL REFERENCES control.tenant(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role ~ '^[a-z]+$'), is_admin BIGINT NOT NULL DEFAULT 0,
+    -- never 'system': that name is the system login's (scope.Database.transaction)
+    role TEXT NOT NULL CHECK (role ~ '^[a-z]+$' AND role <> 'system'),
+    is_admin BIGINT NOT NULL DEFAULT 0,
     disabled BIGINT NOT NULL DEFAULT 0, expires TEXT,
     created TEXT NOT NULL DEFAULT pauta.datetime('now'),
     PRIMARY KEY (account, tenant)
@@ -263,8 +265,9 @@ TENANT = [TENANT_1]
 PEOPLE = """
 CREATE OR REPLACE VIEW account AS
 SELECT a.id, a.name,
-       CASE WHEN a.email = '' THEN '' ELSE encode(sha256(convert_to(a.email, 'UTF8')), 'hex')
-       END AS avatar,
+       -- db.gravatar(): the SHA-256 of the lowercased address (stored trimmed), never the address
+       CASE WHEN a.email = '' THEN ''
+            ELSE encode(sha256(convert_to(lower(a.email), 'UTF8')), 'hex') END AS avatar,
        m.role, m.is_admin, m.disabled, a.created
 FROM control.account a
 JOIN control.membership m ON m.account = a.id AND m.tenant = {tenant}

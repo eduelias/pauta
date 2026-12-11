@@ -97,7 +97,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import obs
+from . import obs, scope
 
 VERSION = "v26.0"
 GRAPH = f"https://graph.facebook.com/{VERSION}"
@@ -883,7 +883,7 @@ class Meta:
                 self._reading.release()
 
         try:
-            threading.Thread(target=work, name="meta-accounts", daemon=True).start()
+            scope.thread(work, name="meta-accounts").start()
         except RuntimeError:  # no thread to be had: the kept list stands, nothing waits
             self._reading.release()
             obs.event("meta_read_thread_failed", logging.ERROR)
@@ -1392,7 +1392,7 @@ class Meta:
                 self._reach_reading.release()
 
         try:
-            threading.Thread(target=work, name="meta-reach", daemon=True).start()
+            scope.thread(work, name="meta-reach").start()
         except RuntimeError:  # no thread to be had: what memory has stands, nothing waits
             self._reach_reading.release()
             obs.event("meta_read_thread_failed", logging.ERROR)

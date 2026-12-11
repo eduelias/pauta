@@ -77,17 +77,6 @@ def newest_age(directory: str | os.PathLike | None, glob: str = "pauta-*.db") ->
     return round(time.time() - max(times)) if times else None
 
 
-def file_bytes(path: Path) -> int:
-    """A SQLite database's size on disk, write-ahead log included."""
-    total = 0
-    for p in (path, Path(f"{path}-wal")):
-        try:
-            total += p.stat().st_size
-        except OSError:
-            pass
-    return total
-
-
 def percentile(sorted_values: list[float], q: float) -> float | None:
     if not sorted_values:
         return None

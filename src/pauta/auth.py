@@ -23,6 +23,7 @@ Configuration (environment):
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -51,7 +52,15 @@ from webauthn.helpers.structs import (
 )
 
 from .db import ACCOUNT_FIELDS, NotFound, Store, gravatar
+from .scope import NoScope, Scope, acting, current
 
+# A member of the scope's tenant: the account's own columns and, from its membership there,
+# the role and the two flags that are per tenant (Part B). Not a member, or expired: no row.
+MEMBER = (
+    "SELECT a.*, m.role, m.is_admin, m.disabled FROM account a JOIN membership m "
+    "ON m.account = a.id AND m.tenant = ? "
+    "AND (m.expires IS NULL OR m.expires > datetime('now'))"
+)
 COOKIE = "pauta_session"
 SESSION_DAYS = 180
 FLOW_SECONDS = 300
@@ -101,8 +110,6 @@ def load_secret(store: Store) -> bytes:
             f.write(secret + "\n")
     if len(secret) < 32:
         raise RuntimeError(f"{path} is too short to be a session key; delete it")
-    with store.db() as db:  # 1.2 and older kept it in the DB, and so in every backup
-        db.execute("DELETE FROM meta WHERE key='session_secret'")
     return secret.encode()
 
 
@@ -120,6 +127,7 @@ OPEN_VIEWER = {
     "start": "",
     "avatar": "",
     "is_admin": True,
+    "role": "staff",
 }
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 # the kind of device a passkey was made on, from the browser's User-Agent: its first label
@@ -174,6 +182,17 @@ class Auth:
         self._lock = threading.Lock()
         self.secret = load_secret(store)
 
+    @contextlib.contextmanager
+    def _control(self):
+        """account, passkey, invite and membership are `control`'s tables, read and written as
+        the environment's system login, never through a tenant's views. The tenant is the
+        caller's scope: the request's host, or the CLI's --tenant."""
+        asking = current()
+        if asking is None or asking.tenant is None:
+            raise NoScope("sign-in needs a tenant: the request's host names it")
+        with acting(Scope(None, role="system")), self.store.db() as db:
+            yield db, asking.tenant
+
     # ---- sessions -------------------------------------------------------------------------
 
     def _sign(self, payload: str) -> str:
@@ -182,7 +201,7 @@ class Auth:
 
     def make_cookie(self, account_id: int, secure: bool) -> str:
         expires = int(time.time()) + SESSION_DAYS * 86400
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             gen = db.execute("SELECT session_gen FROM account WHERE id=?", (account_id,))
             gen = gen.fetchone()[0]
         payload = f"{account_id}|{gen}|{expires}"
@@ -208,10 +227,10 @@ class Auth:
                 return None
             if not all(x.isdigit() for x in (aid, gen, expires)) or int(expires) < time.time():
                 return None
-            with self.store.db() as db:
+            with self._control() as (db, tenant):
                 row = db.execute(
-                    "SELECT * FROM account WHERE id=? AND session_gen=? AND NOT disabled",
-                    (int(aid), int(gen)),
+                    f"{MEMBER} WHERE a.id=? AND a.session_gen=? AND m.disabled=0",
+                    (tenant, int(aid), int(gen)),
                 ).fetchone()
             return dict(row) if row else None
         return None
@@ -222,7 +241,7 @@ class Auth:
         is the admin's to keep: `created_by` is the admin)."""
         if account_id is None:
             return
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             db.execute("UPDATE account SET session_gen = session_gen + 1 WHERE id=?", (account_id,))
             db.execute(
                 "UPDATE invite SET expires=0 WHERE account=? AND created_by=?",
@@ -247,6 +266,7 @@ class Auth:
             "start": acc["start"] if acc else "",
             "avatar": gravatar(acc["email"]) if acc else "",
             "is_admin": bool(acc and acc["is_admin"]),
+            "role": acc["role"] if acc else None,
         }
 
     # ---- domains (a move from one to another, decision 4) -----------------------------------
@@ -281,7 +301,7 @@ class Auth:
             return None
         done = False
         if account_id is not None:
-            with self.store.db() as db:
+            with self._control() as (db, tenant):
                 done = bool(
                     db.execute(
                         "SELECT 1 FROM passkey WHERE account=? AND rp_id=?",
@@ -302,25 +322,25 @@ class Auth:
         bound to the account, so it survives a restart and the CLI can make one too."""
         token = secrets.token_urlsafe(24)
         expires = time.time() + seconds
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             if not db.execute(
-                "SELECT 1 FROM account WHERE id=? AND NOT disabled", (account_id,)
+                f"{MEMBER} WHERE a.id=? AND m.disabled=0", (tenant, account_id)
             ).fetchone():
                 raise AuthError("essa pessoa não existe ou está desativada")
             db.execute(
-                "INSERT INTO invite(token_hash, admin, max_uses, expires, created_by, account) "
-                "VALUES (?,0,1,?,?,?)",
-                (_h(token), expires, created_by, account_id),
+                "INSERT INTO invite(token_hash, tenant, admin, max_uses, expires, created_by, "
+                "account) VALUES (?,?,0,1,?,?,?)",
+                (_h(token), tenant, expires, created_by, account_id),
             )
         return token, expires
 
     def _move_account(self, token: str) -> dict | None:
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             row = db.execute(
-                "SELECT a.* FROM invite i JOIN account a ON a.id = i.account "
+                f"{MEMBER} JOIN invite i ON i.account = a.id AND i.tenant = m.tenant "
                 "WHERE i.token_hash=? AND i.uses < i.max_uses AND i.expires >= ? "
-                "AND NOT a.disabled",
-                (_h(str(token or "")), time.time()),
+                "AND m.disabled=0",
+                (tenant, _h(str(token or "")), time.time()),
             ).fetchone()
         return dict(row) if row else None
 
@@ -339,26 +359,28 @@ class Auth:
     ) -> tuple[str, float]:
         token = secrets.token_urlsafe(18)
         expires = time.time() + days * 86400
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             db.execute(
-                "INSERT INTO invite(token_hash, admin, max_uses, expires, created_by) "
-                "VALUES (?,?,?,?,?)",
-                (_h(token), int(admin), max(1, min(uses, 20)), expires, created_by),
+                "INSERT INTO invite(token_hash, tenant, admin, max_uses, expires, created_by) "
+                "VALUES (?,?,?,?,?,?)",
+                (_h(token), tenant, int(admin), max(1, min(uses, 20)), expires, created_by),
             )
         return token, expires
 
     @staticmethod
-    def _invite_row(db, token: str):
+    def _invite_row(db, tenant: int, token: str):
+        """An invite to this tenant: one made on another's host is not one here."""
         row = db.execute(
-            "SELECT * FROM invite WHERE token_hash=? AND account IS NULL", (_h(token or ""),)
+            "SELECT * FROM invite WHERE token_hash=? AND tenant=? AND account IS NULL",
+            (_h(token or ""), tenant),
         ).fetchone()
         if not row or row["uses"] >= row["max_uses"] or row["expires"] < time.time():
             return None
         return row
 
     def invite_info(self, token: str) -> dict | None:
-        with self.store.db() as db:
-            row = self._invite_row(db, token)
+        with self._control() as (db, tenant):
+            row = self._invite_row(db, tenant, token)
             if not row:
                 return None
             by = db.execute("SELECT name FROM account WHERE id=?", (row["created_by"],)).fetchone()
@@ -404,7 +426,7 @@ class Auth:
                 raise AuthError("este link de mudança expirou; peça um novo")
         if account:
             display = account["name"]
-            with self.store.db() as db:
+            with self._control() as (db, tenant):
                 row = db.execute("SELECT handle FROM account WHERE id=?", (account["id"],))
                 handle = row.fetchone()[0]
                 existing = [
@@ -417,8 +439,8 @@ class Auth:
             display = clean_name(name)
             if not display:
                 raise AuthError("digite seu nome")
-            with self.store.db() as db:
-                self._check_name_free(db, display)
+            with self._control() as (db, tenant):
+                self._check_name_free(db, tenant, display)
             handle, existing = bytes_to_base64url(secrets.token_bytes(16)), []
         options = generate_registration_options(
             rp_id=rp_id,
@@ -463,8 +485,9 @@ class Auth:
         response = credential.get("response")
         transports = (response.get("transports") if isinstance(response, dict) else None) or []
         transports = ",".join(t for t in transports if isinstance(t, str))[:200]
-        with self.store.db() as db:
-            db.execute("BEGIN IMMEDIATE")  # one join at a time: an invite's uses can't race
+        with self._control() as (db, tenant):
+            # one join at a time: an invite's uses, and who is first, can't race
+            db.execute("LOCK TABLE invite IN EXCLUSIVE MODE")
             if flow["move"] is not None:
                 used = db.execute(  # the link works once
                     "UPDATE invite SET uses = uses + 1 WHERE token_hash=? AND account=? "
@@ -476,20 +499,26 @@ class Auth:
             if flow["account"]:
                 account_id = flow["account"]
             else:
-                inv = self._invite_row(db, flow["invite"])
+                inv = self._invite_row(db, tenant, flow["invite"])
                 used = db.execute(
                     "UPDATE invite SET uses = uses + 1 "
-                    "WHERE token_hash=? AND uses < max_uses AND expires >= ?",
-                    (_h(flow["invite"] or ""), time.time()),
+                    "WHERE token_hash=? AND tenant=? AND uses < max_uses AND expires >= ?",
+                    (_h(flow["invite"] or ""), tenant, time.time()),
                 ).rowcount
                 if not inv or used != 1:
                     raise AuthError("este convite não vale mais; peça um novo")
-                self._check_name_free(db, flow["name"])
-                first = db.execute("SELECT 1 FROM account LIMIT 1").fetchone() is None
+                self._check_name_free(db, tenant, flow["name"])
+                first = not db.execute(
+                    "SELECT 1 FROM membership WHERE tenant=? LIMIT 1", (tenant,)
+                ).fetchone()
                 account_id = db.execute(
-                    "INSERT INTO account(name, handle, is_admin) VALUES (?,?,?)",
-                    (flow["name"], flow["handle"], int(first or inv["admin"])),
-                ).lastrowid
+                    "INSERT INTO account(name, handle) VALUES (?,?) RETURNING id",
+                    (flow["name"], flow["handle"]),
+                ).fetchone()[0]
+                db.execute(
+                    "INSERT INTO membership(account, tenant, role, is_admin) VALUES (?,?,?,?)",
+                    (account_id, tenant, inv["role"], int(first or inv["admin"])),
+                )
             db.execute(
                 "INSERT INTO passkey(id, account, public_key, sign_count, transports, rp_id, "
                 "label) VALUES (?,?,?,?,?,?,?)",
@@ -503,7 +532,7 @@ class Auth:
                     device_label(user_agent, transports),
                 ),
             )
-            row = db.execute("SELECT * FROM account WHERE id=?", (account_id,)).fetchone()
+            row = db.execute(f"{MEMBER} WHERE a.id=?", (tenant, account_id)).fetchone()
         return dict(row)
 
     # ---- the account's passkeys (Perfil, decision 10) -------------------------------------
@@ -512,10 +541,10 @@ class Auth:
         """This person's passkeys: label, transports, when made and last used. Never the key."""
         if account_id is None:
             return []
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             rows = db.execute(
                 "SELECT id, label, transports, rp_id, created, last_used FROM passkey "
-                "WHERE account=? ORDER BY created, rowid",
+                "WHERE account=? ORDER BY created, seq",
                 (account_id,),
             ).fetchall()
         return [dict(r) for r in rows]
@@ -523,7 +552,7 @@ class Auth:
     def relabel_passkey(self, account_id: int, cred_id: str, label) -> None:
         if not isinstance(label, str):
             raise AuthError("nome inválido")
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             done = db.execute(
                 "UPDATE passkey SET label=? WHERE id=? AND account=?",
                 (clean_name(label), str(cred_id or ""), account_id),
@@ -539,8 +568,9 @@ class Auth:
         still signs in counts as "another one": a leftover for a domain Pauta left (decision
         4) can't be the one that stays."""
         cred_id = str(cred_id or "")
-        with self.store.db() as db:
-            db.execute("BEGIN IMMEDIATE")  # two removals at once can't both see "two left"
+        with self._control() as (db, tenant):
+            # two removals at once can't both see "two left"
+            db.execute("SELECT 1 FROM account WHERE id=? FOR UPDATE", (account_id,))
             mine = {
                 r[0]: r[1]
                 for r in db.execute("SELECT id, rp_id FROM passkey WHERE account=?", (account_id,))
@@ -571,11 +601,12 @@ class Auth:
         flow = self._take_flow(fid, "login")
         _check_credential(credential)
         cred_id = str(credential.get("id") or credential.get("rawId") or "")
-        with self.store.db() as db:
-            pk = db.execute(
-                "SELECT p.*, a.disabled FROM passkey p JOIN account a ON a.id=p.account "
-                "WHERE p.id=?",
-                (cred_id,),
+        with self._control() as (db, tenant):
+            pk = db.execute(  # a passkey of someone who is not a member here is not one here
+                "SELECT p.*, m.disabled FROM passkey p JOIN membership m "
+                "ON m.account=p.account AND m.tenant=? "
+                "AND (m.expires IS NULL OR m.expires > datetime('now')) WHERE p.id=?",
+                (tenant, cred_id),
             ).fetchone()
             if not pk:
                 raise AuthError("esta passkey não está cadastrada aqui")
@@ -598,7 +629,7 @@ class Auth:
                 "UPDATE passkey SET sign_count=?, last_used=datetime('now'), rp_id=? WHERE id=?",
                 (v.new_sign_count, flow["rp_id"], cred_id),
             )
-            row = db.execute("SELECT * FROM account WHERE id=?", (pk["account"],)).fetchone()
+            row = db.execute(f"{MEMBER} WHERE a.id=?", (tenant, pk["account"])).fetchone()
         return dict(row)
 
     # ---- admin ----------------------------------------------------------------------------
@@ -606,8 +637,11 @@ class Auth:
     def set_member(self, account_id: int, *, disabled=None, is_admin=None, by: int | None):
         if any(v is not None and not isinstance(v, bool) for v in (disabled, is_admin)):
             raise AuthError("valor inválido")
-        with self.store.db() as db:
-            row = db.execute("SELECT * FROM account WHERE id=?", (account_id,)).fetchone()
+        with self._control() as (db, tenant):
+            # the tenant's memberships, locked: two admins demoting each other at once can't
+            # both count the other as the one left
+            db.execute("SELECT 1 FROM membership WHERE tenant=? FOR UPDATE", (tenant,))
+            row = db.execute(f"{MEMBER} WHERE a.id=?", (tenant, account_id)).fetchone()
             if not row:
                 raise AuthError("conta não encontrada")
             if account_id == by and (disabled or is_admin is False):
@@ -615,11 +649,17 @@ class Auth:
             if disabled is not None and disabled != bool(row["disabled"]):
                 # disabling ends every session, and re-enabling doesn't bring old ones back
                 db.execute(
-                    "UPDATE account SET disabled=?, session_gen = session_gen + 1 WHERE id=?",
-                    (int(disabled), account_id),
+                    "UPDATE membership SET disabled=? WHERE account=? AND tenant=?",
+                    (int(disabled), account_id, tenant),
+                )
+                db.execute(
+                    "UPDATE account SET session_gen = session_gen + 1 WHERE id=?", (account_id,)
                 )
             if is_admin is not None:
-                db.execute("UPDATE account SET is_admin=? WHERE id=?", (int(is_admin), account_id))
+                db.execute(
+                    "UPDATE membership SET is_admin=? WHERE account=? AND tenant=?",
+                    (int(is_admin), account_id, tenant),
+                )
             if (disabled and not row["disabled"]) or (is_admin is False and row["is_admin"]):
                 # the invites and links this account made, and the links made for it, end too
                 db.execute(
@@ -627,15 +667,20 @@ class Auth:
                     (account_id, account_id),
                 )
             admins = db.execute(
-                "SELECT COUNT(*) FROM account WHERE is_admin AND NOT disabled"
+                "SELECT COUNT(*) FROM membership WHERE tenant=? AND is_admin=1 AND disabled=0",
+                (tenant,),
             ).fetchone()[0]
             if not admins:  # raising rolls the change back
                 raise AuthError("a equipe precisa de pelo menos um administrador ativo")
 
     @staticmethod
-    def _check_name_free(db, name: str, account_id: int | None = None) -> None:
-        """Two people can't look the same on the timeline."""
-        for other, taken in db.execute("SELECT id, name FROM account"):
+    def _check_name_free(db, tenant: int, name: str, account_id: int | None = None) -> None:
+        """Two people of one team can't look the same on the timeline."""
+        for other, taken in db.execute(
+            "SELECT a.id, a.name FROM account a JOIN membership m ON m.account=a.id "
+            "WHERE m.tenant=?",
+            (tenant,),
+        ):
             if other != account_id and _fold(taken) == _fold(name):
                 raise AuthError("já tem alguém da equipe com esse nome; use outro")
 
@@ -643,8 +688,8 @@ class Auth:
         name = clean_name(name)
         if not name:
             raise AuthError("digite seu nome")
-        with self.store.db() as db:
-            self._check_name_free(db, name, account_id)
+        with self._control() as (db, tenant):
+            self._check_name_free(db, tenant, name, account_id)
             db.execute("UPDATE account SET name=? WHERE id=?", (name, account_id))
 
     def set_email(self, account_id: int, email: str) -> None:
@@ -652,7 +697,7 @@ class Auth:
         email = str(email or "").strip()
         if email and (len(email) > 254 or not EMAIL.fullmatch(email)):
             raise AuthError("esse e-mail não parece válido")
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             if (
                 email
                 and db.execute(
@@ -665,7 +710,7 @@ class Auth:
 
     def set_whatsapp(self, account_id: int, number) -> None:
         """Optional, free text like a client's: only the person sees it (`GET /api/me`)."""
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             db.execute(
                 "UPDATE account SET whatsapp=? WHERE id=?",
                 (ACCOUNT_FIELDS["whatsapp"](number, db), account_id),
@@ -673,7 +718,7 @@ class Auth:
 
     def set_start(self, account_id: int, screen) -> None:
         """The screen the app opens on for this person (one of `STARTS`, '' for the Painel)."""
-        with self.store.db() as db:
+        with self._control() as (db, tenant):
             db.execute(
                 "UPDATE account SET start=? WHERE id=?",
                 (ACCOUNT_FIELDS["start"](screen, db), account_id),

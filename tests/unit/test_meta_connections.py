@@ -7,14 +7,14 @@ following the files, and the `meta_log` history."""
 import json
 import logging
 import os
-import sqlite3
 import stat
 
 import pytest
 from test_meta import connect
 
+import pg
 from fakemeta import APP_ID, BUSINESS, CONFIG_ID, OTHER_BUSINESS, secret
-from pauta.db import SCHEMA_VERSION, Invalid, Store
+from pauta.db import Invalid
 from pauta.meta import (
     CACHE_SECONDS,
     LEGACY,
@@ -372,33 +372,6 @@ def test_adding_accounts_to_one_portfolio_but_logging_into_another(meta_on, fake
 # ---- the Store's side ----------------------------------------------------------------------
 
 
-def test_schema_v9_gains_connections_and_the_log(tmp_path):
-    Store(tmp_path / "old.db")
-    conn = sqlite3.connect(tmp_path / "old.db")
-    conn.executescript(  # as v9 left it: no connection tables, no business_id on accounts
-        "DROP TABLE meta_connection; DROP TABLE meta_log;"
-        "ALTER TABLE meta_account DROP COLUMN business_id;"
-        "UPDATE meta SET value='9' WHERE key='schema';"
-        "INSERT INTO meta_account(account_id, name) VALUES ('111', 'Clínica');"
-    )
-    conn.commit()
-    conn.close()
-    store = Store(tmp_path / "old.db")
-    with store.db() as db:
-        version = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
-        assert version == str(SCHEMA_VERSION)
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"meta_connection", "meta_log"} <= tables
-    assert store.meta_accounts()[0]["business_id"] == ""
-    assert store.connections() == [] and store.meta_log_rows() == []
-    # the first read after the upgrade tags the row with its portfolio
-    store.sync_meta_accounts([{"id": "111", "name": "Clínica", "business_id": BUSINESS}])
-    assert store.meta_accounts()[0]["business_id"] == BUSINESS
-    # an entry without one (an older caller) keeps what the row has
-    store.sync_meta_accounts([{"id": "111", "name": "Clínica"}])
-    assert store.meta_accounts()[0]["business_id"] == BUSINESS
-
-
 def test_connection_rows_follow_the_files(store):
     a = {
         "business_id": BUSINESS,
@@ -441,8 +414,7 @@ def test_connection_rows_follow_the_files(store):
 
 
 def test_the_log_names_the_actor(store):
-    with store.db() as db:
-        db.execute("INSERT INTO account(id, name, handle) VALUES (1, 'Piero', 'piero')")
+    pg.member("Piero", id=1)
     store.meta_log("connected", BUSINESS, 1, business_name="Delta", empty="", none=None)
     store.meta_log("linked", BUSINESS, 1, account_name="Clínica", client_name="Clínica Bem Estar")
     store.meta_log("unlinked", BUSINESS, 99, account_name="Clínica")  # a gone account

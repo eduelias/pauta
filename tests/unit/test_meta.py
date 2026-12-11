@@ -16,6 +16,7 @@ import pytest
 
 from fakemeta import APP_ID, BUSINESS, CONFIG_ID, SECRET, oauth_error, secret
 from pauta import meta as meta_mod
+from pauta import scope as scope_mod
 from pauta.meta import (
     NO_BALANCE,
     NO_BALANCE_ANSWER,
@@ -372,11 +373,11 @@ def test_no_thread_to_read_behind_the_list_keeps_the_list_and_the_lock_free(link
         def start(self):
             raise RuntimeError("can't start new thread")
 
-    # only the module's view of threading: the fake Graph server keeps its own threads
-    monkeypatch.setattr(meta_mod, "threading", types.SimpleNamespace(Thread=NoThread))
+    # only the module's view of threads: the fake Graph server keeps its own
+    monkeypatch.setattr(meta_mod, "scope", types.SimpleNamespace(thread=NoThread))
     assert linked.accounts() == first
     assert not linked._reading.locked()
-    monkeypatch.setattr(meta_mod, "threading", threading)
+    monkeypatch.setattr(meta_mod, "scope", scope_mod)
     assert linked.accounts(stale=False) == first  # a waiting reader isn't stuck behind it
 
 

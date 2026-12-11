@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import os
 import re
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 import psycopg
 from psycopg.adapt import Dumper, Loader
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg_pool import ConnectionPool
 
 from .schema import tenant_role
@@ -45,6 +48,17 @@ def acting(scope: Scope) -> Iterator[Scope]:
         yield scope
     finally:
         _current.reset(token)
+
+
+def current() -> Scope | None:
+    return _current.get()
+
+
+def thread(target, *args, name: str | None = None) -> threading.Thread:
+    """A daemon thread that runs as the scope that started it: a new thread starts with no
+    scope (contextvars are not inherited), so work handed to one would otherwise refuse."""
+    ctx = contextvars.copy_context()
+    return threading.Thread(target=ctx.run, args=(target, *args), name=name, daemon=True)
 
 
 class Denied(PermissionError):
@@ -152,13 +166,33 @@ class Database:
                 min_size=1,
                 max_size=max_size,
                 open=True,
-                kwargs={"row_factory": _rows},
+                # never prepared: a prepared `SELECT *` fails once a migration adds a column
+                # under a running server (or a rolled-back release runs on a newer layout)
+                kwargs={"row_factory": _rows, "prepare_threshold": None},
                 configure=_configure,
             )
             for url in (app_url, system_url)
         )
+        self.app_login = conninfo_to_dict(app_url).get("user") or ""
         with self._system.connection() as pg:  # role names carry it (schema.tenant_role)
             self.environment = pg.execute("SELECT current_database()").fetchone()[0]
+
+    @classmethod
+    def from_env(cls) -> Database:
+        """PAUTA_DB names the server and the environment's database; its two logins are named
+        after it (decision 16: `pauta_app` and `pauta_system` for `pauta`). Passwords come
+        from libpq's own places: the passfile (PGPASSFILE), or PGPASSWORD on a laptop."""
+        url = os.environ.get("PAUTA_DB", "postgresql://127.0.0.1:55432/pauta_local")
+        name = conninfo_to_dict(url).get("dbname") or ""
+        if not re.fullmatch(r"[a-z_][a-z0-9_]*", name):
+            raise RuntimeError(f"PAUTA_DB must name a database: {url!r}")
+        return cls(
+            make_conninfo(url, user=f"{name}_app"), make_conninfo(url, user=f"{name}_system")
+        )
+
+    def system(self) -> psycopg.Connection:
+        """A plain connection as the system login, outside any scope: migrations only."""
+        return psycopg.connect(self._system.conninfo)
 
     def close(self) -> None:
         self._app.close()
