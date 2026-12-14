@@ -620,3 +620,9 @@ def test_the_last_sync_outlives_a_restart(site, team, fake_meta):
     finally:
         again.shutdown()
         again.server_close()
+
+
+def test_non_ascii_client_query_returns_400(team):
+    base, _nato, piero, _ = team
+    status, doc, _ = call(f"{base}/api/campaigns?client=%C2%B2", cookie=piero)
+    assert status == 400 and "cliente" in doc["error"]

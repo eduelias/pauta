@@ -20,6 +20,7 @@ Configuration (environment):
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import logging
 import os
@@ -138,7 +139,7 @@ class OneDrive:
         return doc if isinstance(doc, dict) and doc.get("refresh_token") else None
 
     def _save(self, doc: dict) -> None:
-        tmp = self.token_file.with_name(self.token_file.name + ".tmp")
+        tmp = self.token_file.with_name(f"{self.token_file.name}.{threading.get_ident()}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump(doc, f)
@@ -165,8 +166,9 @@ class OneDrive:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
                 status, raw, rh = r.status, r.read(), r.headers
         except urllib.error.HTTPError as e:
-            status, raw, rh = e.code, e.read(), e.headers
-        except (OSError, ValueError) as e:
+            with e:
+                status, raw, rh = e.code, e.read(), e.headers
+        except (OSError, ValueError, http.client.HTTPException) as e:
             obs.event("onedrive_unreachable", logging.WARNING, error=type(e).__name__)
             raise DriveError(UNAVAILABLE) from None
         if "json" in (rh.get("Content-Type") or ""):
@@ -271,10 +273,13 @@ class OneDrive:
             self._pending = None
             self._store_tokens(doc, {})
         me, _ = self._graph("GET", "/me?$select=displayName,userPrincipalName")
-        saved = self._saved() or {}
-        saved["account"] = me.get("userPrincipalName") or me.get("displayName") or ""
-        saved["name"] = me.get("displayName") or ""
-        self._save(saved)
+        with self._lock:
+            saved = self._saved()
+            if not saved:
+                return "expired"
+            saved["account"] = me.get("userPrincipalName") or me.get("displayName") or ""
+            saved["name"] = me.get("displayName") or ""
+            self._save(saved)
         obs.event("onedrive_connected")
         return "connected"
 

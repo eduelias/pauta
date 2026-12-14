@@ -17,8 +17,6 @@ from . import ID, SENT, TOKEN, Reply
 IG = r"([0-9]{5,20})"  # an Instagram account's id, or a portfolio's
 
 OFF = "as publicações não estão ligadas neste servidor"
-# why a connection didn't happen, as the callback's redirect says it (the screen has the text)
-REASONS = {"cancelado", "vencido", "perfil", "instagram"}
 MEDIA_TYPES = {".jpg": "image/jpeg", ".mp4": "video/mp4", ".mov": "video/quicktime"}
 RANGE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")  # one range: what a video player asks for
 
@@ -138,7 +136,7 @@ def install(route, store, auth, ig):
         _on()
         self.close_connection = True  # after an error the rest of the body is unread
         length = (self.headers.get("Content-Length") or "").strip()
-        if not length.isdigit():
+        if not (length.isascii() and length.isdigit()):
             raise Reply(411, {"error": "envie o tamanho do arquivo"})
 
         def read(n: int) -> bytes:
@@ -155,7 +153,10 @@ def install(route, store, auth, ig):
         if int(length) > MAX_IMAGE:
             raise Reply(413, {"error": "a imagem passa de 8 MB"})
         kind = parse_qs(urlparse(self.path).query).get("kind", ["feed"])[0]
-        return posts.keep_media(read(int(length)), kind)
+        raw = read(int(length))
+        if len(raw) != int(length):
+            raise Invalid("o envio parou no meio; tente de novo")
+        return posts.keep_media(raw, kind)
 
     def _file(self, path, cache: str):
         """A post's file, a piece at a time (a video is never whole in memory), and only the

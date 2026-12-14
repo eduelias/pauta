@@ -36,7 +36,7 @@ async function viewDash() {
     </div>
     <div class="dash">
       <section class="panel">
-        <div class="panel-head"><h2>Para fazer agora</h2><div class="row-gap">${finVisible() && metaVisible() ? `<a class="btn ghost small" href="#/financeiro">${icon("money")}Financeiro</a>` : ""}<a class="btn ghost small" href="#/quadro">Ver quadro</a></div></div>
+        <div class="panel-head"><h2>Para fazer agora</h2><div class="row-gap">${pubVisible() ? `<a class="btn ghost small" href="#/publicacoes">${icon("send")}Publicações</a>` : ""}${finVisible() && metaVisible() ? `<a class="btn ghost small" href="#/financeiro">${icon("money")}Financeiro</a>` : ""}<a class="btn ghost small" href="#/quadro">Ver quadro</a></div></div>
         ${attention.length ? `<div class="rcards">${attention.map((r) => rcard(r)).join("")}</div>`
           : `<div class="empty"><span class="big">🎉</span>Nada na fila. Hora de um café.</div>`}
       </section>

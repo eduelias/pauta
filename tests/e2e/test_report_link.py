@@ -172,3 +172,84 @@ def test_the_client_opens_the_report_without_an_account(synced, device):  # noqa
     page.get_by_role("button", name="Copiar link").click()
     expect(page.locator("#toast")).to_contain_text("Link copiado")
     assert page.evaluate("navigator.clipboard.readText()") != url
+
+
+def test_card_image_inlines_tagged_logo_and_dedups_link_creation(synced):  # noqa: F811
+    base, store, laptop, clinic, _bakery = synced
+    page = laptop.page
+    store.save_client({"whatsapp": "(11) 98888-7777", "contact": "Carla Mendes"}, clinic["id"])
+    laptop.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    cid = store.campaign_rows("2026-01-01", "2026-12-31")[0]["id"]
+    page.goto(f"{base}/#/relatorio/{cid}?p=this_month&m=results%2Ccpr%2Cspend")
+    expect(page.locator("#rep")).to_be_visible()
+
+    # cardImage must inline /icon.svg?v=<hash> from /style.css, leaving no raw url(/icon.svg...)
+    svg_src = page.evaluate("""async () => {
+        let seen = "";
+        const desc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+        Object.defineProperty(HTMLImageElement.prototype, "src", {
+            set(v) {
+                if (String(v).startsWith("data:image/svg+xml")) seen = v;
+                desc.set.call(this, v);
+            },
+            get() { return desc.get.call(this); },
+            configurable: true,
+        });
+        try { await cardImage(document.querySelector("#rep"), 1); }
+        finally { Object.defineProperty(HTMLImageElement.prototype, "src", desc); }
+        return decodeURIComponent(seen);
+    }""")
+    assert "data:image/svg+xml" in svg_src
+    assert "url(/icon.svg" not in svg_src
+
+    # concurrent Copiar link + Abrir conversa must create only one link
+    posts = []
+    held = []
+
+    def hold_link(route):
+        if route.request.method == "POST":
+            posts.append(route.request.url)
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(f"**/api/campaigns/{cid}/links", hold_link)
+    page.evaluate(
+        "() => { window.open = () => ({ opener: null, location: { replace() {} }, close() {} }); }"
+    )
+    page.get_by_role("button", name="Copiar link").click()
+    page.locator("#share").click()
+    page.wait_for_timeout(100)
+    assert len(posts) == 1
+    for r in held:
+        r.continue_()
+    page.unroute(f"**/api/campaigns/{cid}/links")
+    expect(page.locator("#linkinfo")).to_contain_text("/r/")
+
+
+def test_switching_clients_ignores_stale_summary(synced):  # noqa: F811
+    base, _store, laptop, clinic, bakery = synced
+    page = laptop.page
+    held = []
+
+    def hold_first(route):
+        if not held:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/campaigns/overview*", hold_first)
+    page.goto(f"{base}/#/cliente/{clinic['id']}")
+    expect(page.locator("#cname")).to_contain_text(clinic["name"])
+    page.wait_for_timeout(100)
+    assert len(held) == 1
+    # switch to bakery before clinic's summary returns
+    page.goto(f"{base}/#/cliente/{bakery['id']}")
+    expect(page.locator("#cname")).to_contain_text(bakery["name"])
+    expect(page.locator("#cresumo")).to_contain_text(bakery["name"])
+    # now clinic's slow overview resolves: it must not overwrite bakery's #cresumo
+    held[0].continue_()
+    page.wait_for_timeout(150)
+    expect(page.locator("#cresumo")).to_contain_text(bakery["name"])
+    expect(page.locator("#cresumo")).not_to_contain_text(clinic["name"])
+    page.unroute("**/api/campaigns/overview*")

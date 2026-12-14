@@ -134,3 +134,17 @@ def test_admin_links_outlive_the_move(team, store):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_old_domain_move_link_ends_on_logout(moving):
+    base, auth = moving
+    token, _ = auth.create_invite(admin=True)
+    _, _, cookie = ceremony(
+        base, "register", {"invite": token, "name": "Edu"}, SoftPasskey("pauta.example", OLD), OLD
+    )
+    status, link, _ = call(f"{base}/api/move", {}, **on(OLD, cookie))
+    assert status == 200
+    mtoken = link["url"].rsplit("/", 1)[1]
+    assert call(f"{base}/api/move/{mtoken}")[0] == 200
+    assert call(f"{base}/api/logout", {}, **on(OLD, cookie))[0] == 200
+    assert call(f"{base}/api/move/{mtoken}")[0] == 404

@@ -73,7 +73,6 @@ BAD_VIDEO = (
 )
 SLOW_VIDEO = "o Instagram demorou demais para preparar o vídeo; tente de novo"
 BAD_STATE = "este pedido de conexão venceu; comece de novo"
-DENIED = "a conexão foi cancelada no Instagram"
 NOT_PROFESSIONAL = "o perfil precisa ser profissional (Empresa ou Criador de conteúdo)"
 NO_ACCOUNT = "nenhuma conta do Instagram veio com o login: escolha as contas na tela da Meta"
 
@@ -477,20 +476,3 @@ class Instagram:
             raise self._fail(status, doc, "permalink")
         link = str(doc.get("permalink") or "")
         return link if link.startswith("https://") else ""
-
-    def quota(self, conn: str, ig_id: str) -> dict | None:
-        """How many posts the profile made through the API in the last 24 h and its limit;
-        None when Instagram won't say (never a reason to stop)."""
-        try:
-            status, doc = self._get(
-                f"{self.graph}/{ig_id}/content_publishing_limit",
-                {"fields": "quota_usage,config"},
-                self._token(conn),
-            )
-        except InstagramError:
-            return None
-        rows = doc.get("data") if status == 200 else None
-        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
-            return None
-        config = rows[0].get("config") if isinstance(rows[0].get("config"), dict) else {}
-        return {"used": rows[0].get("quota_usage"), "limit": config.get("quota_total")}

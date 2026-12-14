@@ -451,10 +451,11 @@ function overviewRow(c, doc) {
 }
 async function viewOverview(query) {
   if (!metaVisible()) { location.hash = "#/"; return; }
+  const seq = LOADING ? NAV_SEQ : ++NAV_SEQ;
   const st = readPeriod(query);
   const [since, until] = periodDates(st.p, st);
   const doc = await api("GET", `/api/campaigns/overview?since=${since}&until=${until}`);
-  if (!onScreen("#/campanhas/geral")) return;
+  if (seq !== NAV_SEQ || !onScreen("#/campanhas/geral")) return;
   savePeriod(st);
   trackPeriod(st);
   keepHash(`#/campanhas/geral?${periodQuery(st)}`);
@@ -514,11 +515,12 @@ async function fillReach(url) {
 const campState = { skipped: false };  // "ver ignoradas", for the session
 async function viewCampaigns(query) {
   if (!metaVisible()) { location.hash = "#/"; return; }
+  const seq = LOADING ? NAV_SEQ : ++NAV_SEQ;
   const st = readPeriod(query);
   const [since, until] = periodDates(st.p, st);
   const url = `/api/campaigns?since=${since}&until=${until}${campState.skipped && ME.is_admin ? "&include_skipped=1" : ""}`;
   const doc = await api("GET", url);
-  if (!onScreen("#/campanhas")) return;
+  if (seq !== NAV_SEQ || !onScreen("#/campanhas")) return;
   savePeriod(st);
   trackPeriod(st);  // after the call: an api_slow row sits next to the period that cost it
   keepHash(`#/campanhas?${periodQuery(st)}`);
@@ -794,10 +796,11 @@ function dayPoints(k, since, until, metric) {
 
 async function viewCampaign(query, id) {
   if (!metaVisible()) { location.hash = "#/"; return; }
+  const seq = LOADING ? NAV_SEQ : ++NAV_SEQ;
   const st = readPeriod(query);
   const [since, until] = periodDates(st.p, st);
   const doc = await api("GET", `/api/campaigns/${id}?since=${since}&until=${until}`);
-  if (!onScreen(`#/campanha/${id}`)) return;
+  if (seq !== NAV_SEQ || !onScreen(`#/campanha/${id}`)) return;
   const k = doc.campaign;
   savePeriod(st);
   trackPeriod(st);
@@ -931,8 +934,9 @@ function shareText(k, since, until) {
 // goes into an SVG <foreignObject> with the stylesheet, the SVG is drawn on a canvas at 3x).
 // The logo is inlined (an image in an SVG can't load files). Safari wants a data: URL.
 async function cardImage(node, scale = 3) {
-  const [css, icon] = await Promise.all([fetch("/style.css").then((r) => r.text()), fetch("/icon.svg").then((r) => r.text())]);
-  const style = css.replace(/url\(\/icon\.svg\)/g, `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(icon)}")`);
+  const get = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error("não deu para gerar a imagem"); return r.text(); });
+  const [css, icon] = await Promise.all([get("/style.css"), get("/icon.svg")]);
+  const style = css.replace(/url\(\/icon\.svg(?:\?[^)]*)?\)/g, `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(icon)}")`);
   if (style.includes("]]>")) throw new Error("estilo inválido para a imagem");
   const w = Math.ceil(node.getBoundingClientRect().width), h = Math.ceil(node.getBoundingClientRect().height);
   const html = new XMLSerializer().serializeToString(node);
@@ -1014,14 +1018,20 @@ async function viewReport(query, id) {
   const text = () => shareText(k, since, until) + (link ? `\n\nVeja o relatório aqui: ${link.url}` : "");
   const waHref = () => `${wa}?text=${encodeURIComponent(text())}`;
   const linkInfo = () => link ? `Link do relatório válido até ${esc(validUntil(link.expires))}: <span class="linkurl">${esc(link.url)}</span>` : "";
-  async function ensureLink() {
-    if (!link) {
-      link = await api("POST", `/api/campaigns/${id}/links`, { since, until, metrics: shown });
-      if (!root.isConnected) return link;
-      if (wa) $("#share").href = waHref();
-      $("#linkinfo").innerHTML = linkInfo();
+  let linking = null;
+  function ensureLink() {
+    if (link) return Promise.resolve(link);
+    if (!linking) {
+      linking = api("POST", `/api/campaigns/${id}/links`, { since, until, metrics: shown }).then((l) => {
+        link = l;
+        if (root.isConnected) {
+          if (wa) $("#share").href = waHref();
+          $("#linkinfo").innerHTML = linkInfo();
+        }
+        return link;
+      }).finally(() => { linking = null; });
     }
-    return link;
+    return linking;
   }
   const image = `<button class="btn primary" id="copyimg">${icon("image")}Copiar imagem</button>`;
   const copy = `<button class="btn" id="copylink" title="Um endereço do relatório que abre sem conta, por 5 dias">${icon("link")}Copiar link</button>`;
@@ -1086,7 +1096,11 @@ function copyImageButton(name) {
     btn.disabled = true;
     try {
       // the ClipboardItem takes the promise: Safari wants the write inside the tap itself
-      const png = shot.then((b) => { if (b instanceof Error) throw b; return b; });
+      const png = shot.then((b) => {
+        if (!(b instanceof Error)) return b;
+        shot = cardImage($("#rep")).catch((err) => err);
+        return shot.then((b2) => { if (b2 instanceof Error) throw b2; return b2; });
+      });
       if (canCopyImage()) {
         await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
         toast("Imagem copiada: cole na conversa do WhatsApp");

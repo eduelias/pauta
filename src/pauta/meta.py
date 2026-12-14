@@ -429,7 +429,7 @@ class Meta:
         target = self.token_file(doc["business_id"])
         if not create and not target.exists():
             return False
-        tmp = target.with_name(target.name + ".tmp")
+        tmp = target.with_name(f"{target.name}.{threading.get_ident()}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump(doc, f)
@@ -713,18 +713,18 @@ class Meta:
             raise MetaError(NO_BUSINESS, 502)
         if wanted and wanted != business_id:
             obs.event("meta_connected_other_business", logging.WARNING, wanted=wanted)
-        self._save(
-            {
-                "access_token": token,
-                "business_id": business_id,
-                "business_name": business_name or str(me.get("name") or ""),
-                "connected_at": _stamp(),
-                "by": by,
-                "state": "ok",
-                "error": "",
-            }
-        )
         with self._lock:
+            self._save(
+                {
+                    "access_token": token,
+                    "business_id": business_id,
+                    "business_name": business_name or str(me.get("name") or ""),
+                    "connected_at": _stamp(),
+                    "by": by,
+                    "state": "ok",
+                    "error": "",
+                }
+            )
             self._age_list()  # the new portfolio's accounts come with the read behind
             now = time.time()
             self._done = {s: t for s, t in self._done.items() if t > now}

@@ -24,6 +24,7 @@ from ..db import (
     NotFound,
     cents_per,
     period_results,
+    suggest,
     valid_date,
 )
 from ..meta import NOT_CONNECTED, MetaError
@@ -126,7 +127,7 @@ def install(route, store, auth, drive, meta):
                 clients.append({**r["client"], "campaigns": []})
         client = q.get("client", [""])[0]
         if client:
-            if not client.isdigit():
+            if not (client.isascii() and client.isdigit()):
                 raise Invalid("cliente inválido")
             clients = [c for c in clients if c["id"] == int(client)]
             # one client (its page, its report): each campaign's days too, for the chart
@@ -508,13 +509,16 @@ def install(route, store, auth, drive, meta):
         a suggested client by name (never saved: the admin picks). Accounts kept from
         an earlier read but missing now come last, with `stale` and no numbers."""
         rows = {r["id"]: r for r in store.meta_accounts()}
-        names = {c["id"]: c["name"] for c in store.clients()}
+        clients = store.clients()
+        names = {c["id"]: c["name"] for c in clients}
+        ordered = sorted(clients, key=lambda c: (c["state"] == "Encerrado", c["name"].casefold()))
+        candidates = [(c["id"], c["name"]) for c in ordered]
         portfolios = {c["business_id"]: c["business_name"] for c in meta.connections()}
         out = []
         for a in accounts:
             row = rows.pop(a["id"], None)
             client = row["client"] if row else None
-            sid = None if client else store.suggest_client(a["name"])
+            sid = None if client else suggest(a["name"], candidates)
             suggested = {"id": sid, "name": names[sid]} if sid in names else None
             out.append({**a, "client": client, "suggested": suggested, "stale": False})
         for row in rows.values():

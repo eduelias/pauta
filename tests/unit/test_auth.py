@@ -396,3 +396,22 @@ def test_schema_v14_gains_the_start_screen(tmp_path):
         aid, "quadro"
     )
     assert _account(store, aid)["start"] == "quadro"
+
+
+def test_in_flight_passkey_registration_fails_after_logout_or_disable(store, auth):
+    token, _ = auth.create_invite()
+    opts = auth.register_options(invite=token, name="Ana")
+    acc = auth.register_verify(opts["flow"], SoftPasskey().create(opts["options"]))
+    # logout between options and verify invalidates the flow
+    add_opts = auth.register_options(account=acc)
+    auth.end_sessions(acc["id"])
+    with pytest.raises(AuthError, match="expirou"):
+        auth.register_verify(add_opts["flow"], SoftPasskey().create(add_opts["options"]))
+    # disabling the account between options and verify also invalidates the flow
+    acc = _account(store, acc["id"])
+    add_opts2 = auth.register_options(account=acc)
+    with store.db() as db:
+        db.execute("UPDATE account SET disabled=1 WHERE id=?", (acc["id"],))
+    with pytest.raises(AuthError, match="expirou"):
+        auth.register_verify(add_opts2["flow"], SoftPasskey().create(add_opts2["options"]))
+    assert len(auth.passkeys(acc["id"])) == 1

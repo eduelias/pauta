@@ -156,6 +156,7 @@ CREATE TABLE IF NOT EXISTS insight (
     results INTEGER, result_indicator TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (meta_id, day)
 );
+CREATE INDEX IF NOT EXISTS insight_day ON insight(day);
 CREATE TABLE IF NOT EXISTS meta_connection (
     business_id TEXT PRIMARY KEY, business_name TEXT NOT NULL DEFAULT '',
     connected_by INTEGER REFERENCES account(id), connected_at TEXT NOT NULL,
@@ -712,6 +713,7 @@ class Store:
         self.on_news = lambda by: None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.db() as db:
+            db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA)
             # v2: optional email per account, only used for the Gravatar picture
             cols = {r[1] for r in db.execute("PRAGMA table_info(account)")}
@@ -798,7 +800,6 @@ class Store:
     def db(self):
         conn = sqlite3.connect(self.path, timeout=10)
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
         conn.row_factory = sqlite3.Row
         try:
             with conn:  # commit on success, roll back on error
@@ -1625,9 +1626,10 @@ class Store:
         {client id: {"by": name or None, "at": created}}."""
         with self.db() as db:
             rows = db.execute(
-                "SELECT k.client, a.name AS by, MAX(r.created) AS at FROM review r "
+                "SELECT k.client, a.name AS by, r.created AS at FROM review r "
                 "JOIN campaign k ON k.id=r.campaign LEFT JOIN account a ON a.id=r.account "
-                "WHERE r.\"on\"=? AND k.state IN ('active', 'paused', 'ended') GROUP BY k.client",
+                "WHERE r.\"on\"=? AND k.state IN ('active', 'paused', 'ended') "
+                "ORDER BY r.created, r.id",
                 (on,),
             ).fetchall()
         return {r["client"]: {"by": r["by"], "at": r["at"]} for r in rows}
@@ -1841,15 +1843,25 @@ class Store:
         ).fetchall()
         return [(date.fromisoformat(r["paid_on"]), r["cents"]) for r in rows]
 
-    def _billing(self, db, client: dict, today: date | None = None) -> dict | None:
+    def _billing(
+        self,
+        db,
+        client: dict,
+        today: date | None = None,
+        *,
+        cycle=None,
+        settings: dict | None = None,
+        payments: list[tuple[date, int]] | None = None,
+    ) -> dict | None:
         """The client's open cycle and where it stands, or None when not billed/not Ativo."""
-        cycle = db.execute(
-            "SELECT * FROM billing WHERE client=? AND ended IS NULL", (client["id"],)
-        ).fetchone()
+        if cycle is None:
+            cycle = db.execute(
+                "SELECT * FROM billing WHERE client=? AND ended IS NULL", (client["id"],)
+            ).fetchone()
         if not cycle:
             return None
-        settings = self._settings(db)
-        payments = self._cycle_payments(db, cycle["id"])
+        settings = settings if settings is not None else self._settings(db)
+        payments = self._cycle_payments(db, cycle["id"]) if payments is None else payments
         # `created` is a UTC instant; the day the cycle opened is the team's
         created = datetime.fromisoformat(cycle["created"]).replace(tzinfo=UTC)
         opened = meta.local_today("", created)
@@ -1967,19 +1979,43 @@ class Store:
         this_month = today.strftime("%Y-%m")
         month = month or this_month
         with self.db() as db:
+            settings = self._settings(db)
             clients = db.execute(
                 "SELECT * FROM client WHERE state='Ativo' AND billed ORDER BY name COLLATE NOCASE"
             ).fetchall()
+            open_cycles = {
+                r["client"]: r
+                for r in db.execute("SELECT * FROM billing WHERE ended IS NULL").fetchall()
+            }
+            cycle_payments: dict[int, list[tuple[date, int]]] = {}
+            last_by_client: dict[int, dict] = {}
+            for r in db.execute(
+                "SELECT client, billing, paid_on, cents FROM payment "
+                "WHERE voided_at IS NULL ORDER BY paid_on, id"
+            ).fetchall():
+                if r["billing"] is not None:
+                    cycle_payments.setdefault(r["billing"], []).append(
+                        (date.fromisoformat(r["paid_on"]), r["cents"])
+                    )
+                last_by_client[r["client"]] = {
+                    "paid_on": r["paid_on"],
+                    "amount": r["cents"] / 100,
+                }
             rows = []
             for c in map(dict, clients):
-                b = self._billing(db, c, today)
+                cycle = open_cycles.get(c["id"])
+                if not cycle:
+                    continue
+                b = self._billing(
+                    db,
+                    c,
+                    today,
+                    cycle=cycle,
+                    settings=settings,
+                    payments=cycle_payments.get(cycle["id"], []),
+                )
                 if not b:
                     continue
-                last = db.execute(
-                    "SELECT paid_on, cents FROM payment WHERE client=? AND voided_at IS NULL "
-                    "ORDER BY paid_on DESC, id DESC LIMIT 1",
-                    (c["id"],),
-                ).fetchone()
                 # the row's `id` is the client's; the cycle's goes under `billing` (1.5.1: the
                 # cycle's id used to win the merge, so Registrar posted to the wrong client)
                 rows.append(
@@ -1990,11 +2026,7 @@ class Store:
                         "name": c["name"],
                         "segment": c["segment"],
                         "since": c["since"],
-                        "last_payment": (
-                            {"paid_on": last["paid_on"], "amount": last["cents"] / 100}
-                            if last
-                            else None
-                        ),
+                        "last_payment": last_by_client.get(c["id"]),
                     }
                 )
             # every month with a live payment, newest first; this month and the asked one
@@ -2023,7 +2055,6 @@ class Store:
             received_total = db.execute(
                 "SELECT COALESCE(SUM(cents), 0) FROM payment WHERE voided_at IS NULL"
             ).fetchone()[0]
-            settings = self._settings(db)
         order = {s: i for i, s in enumerate(finance.STATUSES)}
         rows.sort(key=lambda r: (order[r["status"]], r["next_due"] or "", r["name"].casefold()))
         return {
@@ -2035,7 +2066,7 @@ class Store:
             "received_total": received_total / 100,
             "months": sorted(months.values(), key=lambda m: m["month"], reverse=True),
             "payments": payments,
-            "owed": sum(r["owed"] for r in rows),
+            "owed": round(sum(r["owed"] for r in rows), 2),
             "counts": {s: sum(1 for r in rows if r["status"] == s) for s in finance.STATUSES},
             "clients": rows,
         }
@@ -2155,7 +2186,7 @@ class Store:
         return self.request(rid)
 
     def comment(self, rid: int, text: str, by: int | None) -> dict:
-        text = str(text or "").replace("\r\n", "\n").strip()[:4000]
+        text = _long(4000)(text or "", None)
         if not text:
             raise Invalid("escreva algo")
         with self.db() as db:
@@ -2358,11 +2389,17 @@ class Store:
     def backup(self, dest: Path) -> Path:
         dest = Path(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        src = sqlite3.connect(self.path)
-        out = sqlite3.connect(dest)
+        tmp = dest.with_name(f".{dest.name}.tmp")
+        src = sqlite3.connect(self.path, timeout=30)
+        out = sqlite3.connect(tmp)
         try:
             src.backup(out)
-        finally:
+        except Exception:
             out.close()
             src.close()
+            tmp.unlink(missing_ok=True)
+            raise
+        out.close()
+        src.close()
+        tmp.replace(dest)
         return dest
