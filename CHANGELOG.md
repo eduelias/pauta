@@ -10,6 +10,8 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-14
+
 ### Changed
 
 - **Clientes inativos, histórico preservado.** Inativar substitui a exclusão permanente;
@@ -1105,7 +1107,8 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.23.2...HEAD
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.24.0...HEAD
+[1.24.0]: https://github.com/eduelias/pauta/compare/v1.23.2...v1.24.0
 [1.23.2]: https://github.com/eduelias/pauta/compare/v1.23.1...v1.23.2
 [1.23.1]: https://github.com/eduelias/pauta/compare/v1.23.0...v1.23.1
 [1.23.0]: https://github.com/eduelias/pauta/compare/v1.22.3...v1.23.0
