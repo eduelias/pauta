@@ -77,8 +77,10 @@ def test_rate_limited_event(store, auth, logs):
 def test_metrics_on_loopback(site, monkeypatch, tmp_path):
     base, _, _ = site
     monkeypatch.setenv("PAUTA_BACKUP_DIR", str(tmp_path))
-    (tmp_path / "pauta-20261028-034000.db").write_bytes(b"x")
-    os.utime(tmp_path / "pauta-20261028-034000.db", (time.time() - 3600,) * 2)
+    (tmp_path / "pauta-20261028-034000.dump").write_bytes(b"x")
+    os.utime(tmp_path / "pauta-20261028-034000.dump", (time.time() - 3600,) * 2)
+    (tmp_path / "pauta-new.db").write_bytes(b"old SQLite format")
+    (tmp_path / ".pauta-partial.tmp").write_bytes(b"incomplete")
     raw(base, "GET", "/api/me")
     raw(base, "GET", "/api/requests")
     status, doc, headers = call(f"{base}/metrics")

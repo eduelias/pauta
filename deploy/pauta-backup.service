@@ -1,8 +1,8 @@
 # Nightly backup of the Pauta DB on du7 (started by pauta-backup.timer), as the service's
 # own user.
 [Unit]
-Description=Pauta: nightly pauta.db backup
-After=pauta.service
+Description=Pauta: nightly PostgreSQL backup
+After=pauta.service docker.service
 # then the copy for the NAS, which only the drive's owner can write (pauta-backup-nas.service)
 OnSuccess=pauta-backup-nas.service
 
@@ -11,6 +11,8 @@ Type=oneshot
 User=pauta
 Group=pauta
 Environment=PAUTA_STATE_DIR=/var/lib/pauta
+Environment=PAUTA_DB=postgresql://127.0.0.1:55432/pauta
+Environment=PGPASSFILE=/etc/pauta/pgpass
 WorkingDirectory=/var/lib/pauta
 # 30 days in /var/backups/pauta
 ExecStart=/opt/pauta/current/bin/pauta backup --dir /var/backups/pauta --keep-days 30
@@ -22,7 +24,7 @@ InaccessiblePaths=-/media -/mnt
 ReadWritePaths=/var/lib/pauta /var/backups/pauta
 PrivateTmp=yes
 PrivateDevices=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
 # a backup is everyone's data: for pauta and its group (the owner, whose NAS copy reads it)
 UMask=0027

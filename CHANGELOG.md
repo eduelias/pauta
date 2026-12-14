@@ -10,6 +10,11 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Fixed
+
+- O monitor de backups verifica os arquivos `.dump` do Postgres; o serviço de backup
+  usa a conexão e o arquivo de credenciais da produção.
+
 ## [1.23.1] - 2026-12-14
 
 ### Fixed

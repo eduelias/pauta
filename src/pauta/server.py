@@ -476,7 +476,7 @@ def make_handler(
                 "version": __version__,
                 **metrics.snapshot(),
                 "db": {"bytes": self._db_bytes()},
-                "backup": {"dir": backups, "newest_age_s": obs.newest_age(backups)}
+                "backup": {"dir": backups, "newest_age_s": obs.newest_age(backups, "pauta-*.dump")}
                 if backups
                 else None,
                 "onedrive": {
