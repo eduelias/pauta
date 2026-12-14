@@ -10,6 +10,8 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+## [1.22.3] - 2026-12-14
+
 ### Changed
 
 - **Publicações em produção.** A Meta aprovou o app de publicação em 11/12/2026, e a
@@ -1071,7 +1073,8 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.22.2...HEAD
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.22.3...HEAD
+[1.22.3]: https://github.com/eduelias/pauta/compare/v1.22.2...v1.22.3
 [1.22.2]: https://github.com/eduelias/pauta/compare/v1.22.1...v1.22.2
 [1.22.1]: https://github.com/eduelias/pauta/compare/v1.22.0...v1.22.1
 [1.22.0]: https://github.com/eduelias/pauta/compare/v1.21.0...v1.22.0
