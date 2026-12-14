@@ -12,6 +12,9 @@ come along, so their headings below have no links.
 
 ### Changed
 
+- **Manutenção na troca de banco.** A aplicação pode bloquear leituras e alterações
+  durante a conferência da importação, mantendo a verificação de saúde disponível.
+
 - **Preparação para Postgres.** O trabalho de migração incorpora as correções da versão
   1.22.3 e mantém os testes de sessões, publicações, relatórios e financeiro no Postgres.
   A troca em produção continua condicionada à verificação de importação, backup e restauração.

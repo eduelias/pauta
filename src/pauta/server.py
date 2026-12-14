@@ -359,6 +359,8 @@ def make_handler(
 
         def _dispatch(self, method: str):
             path = urlparse(self.path).path
+            if os.environ.get("PAUTA_MAINTENANCE") == "on" and path not in ("/healthz", "/metrics"):
+                return self._json(503, {"error": "em manutenção; tente novamente em instantes"})
             if path == "/healthz":
                 return self._health(method)
             if path == "/metrics":
