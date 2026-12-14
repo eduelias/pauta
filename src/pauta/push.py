@@ -193,6 +193,9 @@ class Push:
         """Wake every other person's devices, off the request's thread. A device its push
         service no longer knows (404, 410: the app was removed, the permission taken back)
         is forgotten."""
+        # shortcut: seller fan-out stays off until assignment-aware targeting ships.
+        if scope.current().role == "seller":
+            return
         targets = self.store.push_targets(by)
         if not targets:
             return

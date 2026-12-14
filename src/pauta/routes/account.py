@@ -21,7 +21,10 @@ def install(route, store, auth, drive, meta, ig=None):
         if not isinstance(uses, int) or isinstance(uses, bool):
             raise Reply(400, {"error": "número de usos inválido"})
         token, expires = auth.create_invite(
-            admin=body.get("admin") is True, uses=uses, created_by=viewer["account"]
+            admin=body.get("admin") is True,
+            uses=uses,
+            created_by=viewer["account"],
+            role=body.get("role", "staff"),
         )
         return {"path": f"/#/entrar/{token}", "expires": expires}
 

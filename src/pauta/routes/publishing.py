@@ -12,7 +12,7 @@ from .. import obs
 from ..db import Invalid, NotFound
 from ..instagram import InstagramError, handle
 from ..publishing import CHUNK, MAX_IMAGE, MAX_VIDEO, VIDEO_TYPES, Posts, publish
-from . import ID, SENT, TOKEN, Reply
+from . import ID, SENT, TOKEN, Reply, staff_only
 
 IG = r"([0-9]{5,20})"  # an Instagram account's id, or a portfolio's
 
@@ -133,8 +133,9 @@ def install(route, store, auth, ig):
         it first; `?kind=story` says it is for a Story) and is checked against Instagram's
         rules here too. A video (`Content-Type: video/mp4` or `video/quicktime`) comes as it
         was exported and goes straight to the disk. Either is kept until a post takes it."""
-        _on()
         self.close_connection = True  # after an error the rest of the body is unread
+        staff_only(viewer)
+        _on()
         length = (self.headers.get("Content-Length") or "").strip()
         if not (length.isascii() and length.isdigit()):
             raise Reply(411, {"error": "envie o tamanho do arquivo"})
@@ -196,6 +197,10 @@ def install(route, store, auth, ig):
     @route("GET", f"/api/posts/media/{TOKEN}")
     def preview(self, viewer, _body, token):
         """A post's picture or video for the team (the list, the form's preview)."""
+        if viewer["is_seller"]:
+            with store.db() as db:
+                if not db.execute("SELECT 1 FROM post WHERE media=?", (token,)).fetchone():
+                    raise NotFound("arquivo não encontrado")
         path = posts.media_path(token)
         if not path:
             raise NotFound("arquivo não encontrado")
@@ -218,17 +223,20 @@ def install(route, store, auth, ig):
 
     @route("POST", "/api/posts")
     def create(self, viewer, body):
+        staff_only(viewer)
         _on()
         return _post(posts.create(body, viewer["account"]))
 
     @route("PATCH", f"/api/posts/{ID}")
     def edit(self, viewer, body, pid):
+        staff_only(viewer)
         _on()
         return _post(posts.update(int(pid), body))
 
     @route("DELETE", f"/api/posts/{ID}")
     def remove(self, viewer, _body, pid):
         """Out of Pauta only: a published post stays on Instagram."""
+        staff_only(viewer)
         _on()
         post = posts.post(int(pid))
         if not viewer["is_admin"] and post["account"] != viewer["account"]:
@@ -241,6 +249,7 @@ def install(route, store, auth, ig):
         """Publish now. A picture is waited for (a few seconds): the answer is the post as
         it ended, `published`, or `failed` with Instagram's reason on it. A video comes back
         `publishing`: Instagram takes minutes over it, and the list shows how it ended."""
+        staff_only(viewer)
         _on()
         return _post(publish(posts, ig, int(pid), ig.origin))
 

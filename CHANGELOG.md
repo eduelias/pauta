@@ -15,6 +15,9 @@ come along, so their headings below have no links.
 - **Base do acesso de parceiros.** Regras no Postgres limitam os dados aos clientes
   atribuídos ao parceiro. O cadastro de cliente e a edição inicial do pedido têm testes
   de isolamento; convites de parceiros ainda não estão disponíveis nesta etapa.
+- **Preparação dos convites de parceiros.** Cadastro por passkey e limites das rotas têm
+  testes de acesso, incluindo arquivos e publicações. O acesso real continua bloqueado
+  enquanto vínculos Meta, notificações e ajustes das telas não estiverem prontos.
 
 ## [1.23.2] - 2026-12-14
 

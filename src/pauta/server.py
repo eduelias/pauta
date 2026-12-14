@@ -553,4 +553,7 @@ def make_handler(
     account.install(route, store, auth, drive, meta, ig)
     publishing.install(route, store, auth, ig)
     push_routes.install(route, store, auth, push)
+    Handler.route_inventory = tuple(
+        (method, pattern.pattern[1:-1], access, raw) for method, pattern, _, access, raw in routes
+    )
     return Handler

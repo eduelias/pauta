@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from . import obs
+from . import obs, scope
 from .db import CAMPAIGN_DEFAULTS, CAMPAIGN_STATES, cents_per, period_results
 from .meta import NOT_CONNECTED, MetaError, local_today
 
@@ -286,7 +286,7 @@ def build(store, meta, since: str, until: str, today: str, admin: bool = True) -
             pass  # a balance is never the list's problem: shown as null
     revoked = {  # a connection out of use: every account under it
         c["business_id"]: c["error"] or c["state"]
-        for c in store.connections()
+        for c in (meta.connections() if scope.current().role == "seller" else store.connections())
         if c["state"] != "ok"
     }
     # per ad account, in the flags' last window: what it spent ("Não acompanhar"

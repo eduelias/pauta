@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from .. import usage
 from ..ratelimit import RateLimiter
-from . import Reply
+from . import Reply, staff_only
 
 # batches per account per ten minutes: a normal client flushes every 10 s at most
 limiter = RateLimiter({"usage": (120, 600)})
@@ -22,6 +22,7 @@ limiter = RateLimiter({"usage": (120, 600)})
 def install(route, store, auth, drive, meta):
     @route("POST", "/api/usage")
     def post_usage(self, viewer, body):
+        staff_only(viewer)  # seller usage awaits its insert-only grant
         length = (self.headers.get("Content-Length") or "0").strip()
         if length.isdigit() and int(length) > usage.MAX_BODY:
             raise Reply(413, {"error": "pedido grande demais"})

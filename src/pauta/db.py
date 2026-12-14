@@ -1986,7 +1986,11 @@ class Store:
                 "INSERT INTO event(request, account, kind, text) VALUES (?,?,'comment',?)",
                 (rid, by, text),
             )
-            db.execute("UPDATE request SET updated=datetime('now') WHERE id=?", (rid,))
+            if not db.execute(
+                "UPDATE request SET updated=datetime('now') WHERE id=?", (rid,)
+            ).rowcount:
+                # Until comments have a separate timestamp write, roll the event back too.
+                raise Denied("este pedido já está em andamento")
         self.on_news(by)
         return self.request(rid)
 

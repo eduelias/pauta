@@ -174,6 +174,50 @@ The numbered questions below retain the original drafting context; these approve
 supersede their defaults where they differ. Public-link revocation on reassignment still needs
 an explicit rule before that feature is enabled.
 
+#### Second development slice — invitations and HTTP boundaries, 2026-12-14
+
+- `Auth.create_invite(role="seller")` and the admin invitation endpoint carry the role
+  through the existing passkey ceremony. Sellers cannot become admins or bootstrap a team.
+  `is_seller` is derived from the membership, never from a submitted viewer flag.
+- **Onboarding remains closed:** `auth.SELLERS_ENABLED = False` is a source-code gate,
+  with no environment switch. Sessions, login, invite lookup/consumption and move-link
+  registration all enforce it; only synthetic tests patch it on. Removing it is a later
+  reviewed change after the rollout gates pass.
+- `tests/seller_routes.py` inventories every registered method, pattern, access level and
+  raw-body flag. The API tests compare it with the running handler's registration table;
+  an added, removed or changed route fails the comparison. Tests exercise seller A,
+  seller B, staff, house clients, historical reads, rejected writes and account isolation.
+  A closed-gate test calls every protected route with an existing seller cookie.
+- Finance is hidden and refused. Campaign sync errors are neutral for sellers. Post media
+  previews require a post visible under the seller's database role before opening the file;
+  staff retain unsaved-upload previews. Public report tokens still intentionally grant
+  public access, independently of membership; reassignment revocation remains undecided.
+- Seller uploads/deletes/shares, report-link writes, campaign execution/reviews, publishing
+  writes, push subscriptions and usage writes are explicitly refused before external effects.
+  Their final seller operations/grants are not implemented by this slice.
+- Seller-triggered notification fan-out is temporarily suppressed: previously a committed
+  request could return 403 because its subsequent push-target query was denied. Staff fan-out
+  still needs assignment-aware targeting before any seller device may subscribe.
+- Comments after `todo` are temporarily refused atomically: a denied timestamp update rolls
+  back the comment event. A separate comment/timestamp mechanism is still needed to support
+  the eventual full conversation, without permitting late briefing edits.
+- One virtual-passkey browser journey covers joining, creating a client/request and signing
+  back in. It explicitly expects the current usage-write refusal; this is not evidence that
+  the whole seller UI is ready. No seller-invite control is exposed in the staff UI yet.
+
+Security review of this slice (`/security-review`, 2026-12-14) found no regression with the
+gate closed, and confirmed the existing ID-based Meta auto-link as an authorization blocker
+before rollout. Remove new automatic matches in the staff-linking slice, preserve confirmed
+links and suggestions, and retain seller IDs only as unverified references. Also audit the
+seller-readable settings before rollout. Auth changes still require CODEOWNERS review.
+
+Remaining rollout gates: staff assignment confirmation and explicit Meta linking (including
+historical campaigns); removal of new ID-based auto-links; explicit tenant-system scope for
+Meta cache callbacks; file/report/push/usage grants and external-action checks; notification
+targeting; comments after work starts; full seller UI restrictions and browser coverage;
+cross-tenant HTTP boundary coverage; public-link reassignment policy; and a fresh security
+review of the complete feature. This slice is not release-ready seller support.
+
 1.  **Does any seller expect a second person in Pauta?** The assignment table allows
     two seller accounts on the same clients. To ask the seller programme's owner.
 2.  **The seller's name in the interface:** "Parceiro", "Vendedor" or "Afiliado".

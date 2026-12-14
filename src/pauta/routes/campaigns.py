@@ -29,7 +29,17 @@ from ..db import (
 )
 from ..meta import NOT_CONNECTED, MetaError
 from ..report import LINK_DAYS, period_label, public_report, valid_metrics
-from . import DEFAULT_PERIOD_DAYS, ID, MAX_PERIOD_DAYS, SENT, TOKEN, Reply, _stale
+from . import (
+    DEFAULT_PERIOD_DAYS,
+    ID,
+    MAX_PERIOD_DAYS,
+    META_DOWN,
+    SENT,
+    TOKEN,
+    Reply,
+    _stale,
+    staff_only,
+)
 
 
 def install(route, store, auth, drive, meta):
@@ -170,7 +180,7 @@ def install(route, store, auth, drive, meta):
             "until": until,
             "today_included": until >= today,
             "last_sync": meta.last_sync,
-            "sync_error": meta.sync_error,
+            "sync_error": META_DOWN if viewer["is_seller"] and meta.sync_error else meta.sync_error,
             "syncing": sync.running(),
             "reach_pending": reach_pending,
             # the daily check: how many of the clients with something to check someone
@@ -204,7 +214,7 @@ def install(route, store, auth, drive, meta):
             "previous": list(overview.previous(since, until)),
             "today_included": until >= today,
             "last_sync": meta.last_sync,
-            "sync_error": meta.sync_error,
+            "sync_error": META_DOWN if viewer["is_seller"] and meta.sync_error else meta.sync_error,
             "flagged": sum(1 for r in rows if r["flags"]),
             "clients": rows,
         }
@@ -263,6 +273,7 @@ def install(route, store, auth, drive, meta):
         """Visto hoje: one `review` per active campaign of the client, dated today (the
         team's day, not the server's), with this month's numbers as the snapshot. Returns
         the client's check status."""
+        staff_only(viewer)
         cid = int(cid)
         store.client(cid)
         note = str(body.get("note") or "").strip()[:500]
@@ -280,6 +291,7 @@ def install(route, store, auth, drive, meta):
         taps in thirty seconds). The optional `note` goes on every check. Answers how many
         clients and campaigns were marked and the day's count; nothing to mark is 0, not
         an error (a second tap is harmless)."""
+        staff_only(viewer)
         note = str(body.get("note") or "").strip()[:500]
         since, until = _this_month(self)
         seen = store.seen_on(until)
@@ -352,6 +364,7 @@ def install(route, store, auth, drive, meta):
         link for the same card is returned again instead of a second one. The period's
         reach is read from Meta now and kept with the link (the public page never asks
         Meta). Answers the row with `url` and `expires`."""
+        staff_only(viewer)  # report-link writes await their seller grant and revocation rule
         cid = int(cid)
         since, until = (
             valid_date(str(body.get("since") or "")),
@@ -371,6 +384,7 @@ def install(route, store, auth, drive, meta):
     @route("DELETE", f"/api/campaigns/{ID}/links/{TOKEN}")
     def revoke_report_link(self, viewer, _body, cid, token):
         """Revogar: the address is a 404 from now on; the row stays in the campaign's list."""
+        staff_only(viewer)
         return _with_url(self, store.revoke_report_link(int(cid), token, viewer["account"]))
 
     def _public(self, token: str) -> tuple[dict, dict]:
@@ -433,6 +447,7 @@ def install(route, store, auth, drive, meta):
         """`state` (Não acompanhar / Acompanhar) for anyone on the team; `request` (the
         request this campaign came from, or null) for admins: the chooser shown when a
         "Criar campanha" request is marked done, for a campaign of the same client."""
+        staff_only(viewer)
         if "request" in body:
             if not viewer["is_admin"]:
                 raise Reply(403, {"error": "só para administradores"})

@@ -65,6 +65,8 @@ SESSION_DAYS = 180
 FLOW_SECONDS = 300
 RP_NAME = "Pauta"
 INVITE_DAYS = 7
+# Development gate: remove only after route, external-action and browser checks are complete.
+SELLERS_ENABLED = False
 MOVE_SECONDS = 600  # the link a signed-in person makes for themselves: tapped right away
 MOVE_LINK_DAYS = 3  # the link an admin makes and sends
 DEV_ORIGINS = [f"http://localhost:{p}" for p in (8088, 8089)] + ["http://localhost"]
@@ -128,6 +130,7 @@ OPEN_VIEWER = {
     "avatar": "",
     "is_admin": True,
     "role": "staff",
+    "is_seller": False,
 }
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 # the kind of device a passkey was made on, from the browser's User-Agent: its first label
@@ -232,6 +235,8 @@ class Auth:
                     f"{MEMBER} WHERE a.id=? AND a.session_gen=? AND m.disabled=0",
                     (tenant, int(aid), int(gen)),
                 ).fetchone()
+            if row and row["role"] == "seller" and not SELLERS_ENABLED:
+                return None
             return dict(row) if row else None
         return None
 
@@ -267,6 +272,7 @@ class Auth:
             "avatar": gravatar(acc["email"]) if acc else "",
             "is_admin": bool(acc and acc["is_admin"]),
             "role": acc["role"] if acc else None,
+            "is_seller": bool(acc and acc["role"] == "seller"),
         }
 
     # ---- domains (a move from one to another, decision 4) -----------------------------------
@@ -342,6 +348,8 @@ class Auth:
                 "AND m.disabled=0",
                 (tenant, _h(str(token or "")), time.time()),
             ).fetchone()
+        if row and row["role"] == "seller" and not SELLERS_ENABLED:
+            return None
         return dict(row) if row else None
 
     def move_info(self, token: str) -> dict | None:
@@ -356,14 +364,19 @@ class Auth:
         uses: int = 1,
         days: float = INVITE_DAYS,
         created_by: int | None = None,
+        role: str = "staff",
     ) -> tuple[str, float]:
+        if role not in ("staff", "seller"):
+            raise AuthError("tipo de convite inválido")
+        if role == "seller" and (admin or not SELLERS_ENABLED):
+            raise AuthError("convites de vendedores ainda não estão disponíveis")
         token = secrets.token_urlsafe(18)
         expires = time.time() + days * 86400
         with self._control() as (db, tenant):
             db.execute(
-                "INSERT INTO invite(token_hash, tenant, admin, max_uses, expires, created_by) "
-                "VALUES (?,?,?,?,?,?)",
-                (_h(token), tenant, int(admin), max(1, min(uses, 20)), expires, created_by),
+                "INSERT INTO invite(token_hash, tenant, role, admin, max_uses, expires, "
+                "created_by) VALUES (?,?,?,?,?,?,?)",
+                (_h(token), tenant, role, int(admin), max(1, min(uses, 20)), expires, created_by),
             )
         return token, expires
 
@@ -376,6 +389,8 @@ class Auth:
         ).fetchone()
         if not row or row["uses"] >= row["max_uses"] or row["expires"] < time.time():
             return None
+        if row["role"] == "seller" and not SELLERS_ENABLED:
+            return None
         return row
 
     def invite_info(self, token: str) -> dict | None:
@@ -386,6 +401,7 @@ class Auth:
             by = db.execute("SELECT name FROM account WHERE id=?", (row["created_by"],)).fetchone()
         return {
             "admin": bool(row["admin"]),
+            "role": row["role"],
             "expires": row["expires"],
             "uses_left": row["max_uses"] - row["uses"],
             "invited_by": by[0] if by else None,
@@ -510,7 +526,7 @@ class Auth:
                     "AND (CAST(? AS BIGINT) IS NULL OR a.session_gen=?)",
                     (tenant, account_id, flow["session_gen"], flow["session_gen"]),
                 ).fetchone()
-                if not ok:
+                if not ok or (ok["role"] == "seller" and not SELLERS_ENABLED):
                     raise AuthError("esta etapa expirou; tente de novo")
             else:
                 inv = self._invite_row(db, tenant, flow["invite"])
@@ -525,6 +541,8 @@ class Auth:
                 first = not db.execute(
                     "SELECT 1 FROM membership WHERE tenant=? LIMIT 1", (tenant,)
                 ).fetchone()
+                if first and inv["role"] == "seller":
+                    raise AuthError("a equipe precisa de um administrador antes de vendedores")
                 account_id = db.execute(
                     "INSERT INTO account(name, handle) VALUES (?,?) RETURNING id",
                     (flow["name"], flow["handle"]),
@@ -617,7 +635,7 @@ class Auth:
         cred_id = str(credential.get("id") or credential.get("rawId") or "")
         with self._control() as (db, tenant):
             pk = db.execute(  # a passkey of someone who is not a member here is not one here
-                "SELECT p.*, m.disabled FROM passkey p JOIN membership m "
+                "SELECT p.*, m.disabled, m.role FROM passkey p JOIN membership m "
                 "ON m.account=p.account AND m.tenant=? "
                 "AND (m.expires IS NULL OR m.expires > datetime('now')) WHERE p.id=?",
                 (tenant, cred_id),
@@ -626,6 +644,8 @@ class Auth:
                 raise AuthError("esta passkey não está cadastrada aqui")
             if pk["disabled"]:
                 raise AuthError("esta conta foi desativada")
+            if pk["role"] == "seller" and not SELLERS_ENABLED:
+                raise AuthError("o acesso de vendedores ainda não está disponível")
             try:
                 v = verify_authentication_response(
                     credential=credential,
@@ -658,6 +678,8 @@ class Auth:
             row = db.execute(f"{MEMBER} WHERE a.id=?", (tenant, account_id)).fetchone()
             if not row:
                 raise AuthError("conta não encontrada")
+            if row["role"] == "seller" and is_admin:
+                raise AuthError("vendedores não podem ser administradores")
             if account_id == by and (disabled or is_admin is False):
                 raise AuthError("você não pode desativar nem rebaixar a si mesmo")
             if disabled is not None and disabled != bool(row["disabled"]):

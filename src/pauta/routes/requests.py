@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 from .. import obs, scope
 from ..onedrive import DriveError
-from . import ID, SENT, Reply
+from . import ID, SENT, Reply, staff_only
 
 SUBTYPE = re.compile(r"[a-z0-9][a-z0-9.+-]{0,30}")  # image/<this>: safe as a file suffix
 
@@ -117,6 +117,7 @@ def install(route, store, auth, drive, meta):
         """The body is the file; its name comes URI-encoded in X-File-Name."""
         # one upload per connection: after an error the rest of the body is unread
         self.close_connection = True
+        staff_only(viewer)  # seller file writes need grants before any Graph side effect
         folder = store.file_folder(int(rid))
         length = (self.headers.get("Content-Length") or "").strip()
         if not (length.isascii() and length.isdigit()):
@@ -145,6 +146,7 @@ def install(route, store, auth, drive, meta):
 
     @route("DELETE", f"/api/files/{ID}")
     def remove_file(self, viewer, _body, fid):
+        staff_only(viewer)
         f = store.file(int(fid))
         if not viewer["is_admin"] and f["account"] != viewer["account"]:
             raise Reply(403, {"error": "só quem enviou ou um administrador pode remover"})
@@ -154,6 +156,7 @@ def install(route, store, auth, drive, meta):
 
     @route("POST", f"/api/requests/{ID}/share")
     def share(self, viewer, _body, rid):
+        staff_only(viewer)
         folder = store.request_folder(int(rid))
         if not folder:
             raise Reply(400, {"error": "envie um arquivo primeiro"})

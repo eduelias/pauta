@@ -44,8 +44,14 @@ class Reply(Exception):
         self.status, self.doc = status, doc
 
 
+def staff_only(viewer: dict) -> None:
+    """Refuse seller operations before side effects outside the database's grants."""
+    if viewer.get("is_seller"):
+        raise Reply(403, {"error": "sem permissão"})
+
+
 def finance_visible(viewer: dict, settings: dict) -> bool:
     """Who sees money: everyone, or admins only, per the team's setting; nobody when off."""
-    if not settings.get("enabled"):
+    if viewer.get("is_seller") or not settings.get("enabled"):
         return False
     return settings.get("visibility") == "all" or bool(viewer.get("is_admin"))
