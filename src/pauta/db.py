@@ -534,7 +534,7 @@ class Store:
         self._reload: tuple[float, str] = (0.0, "")  # (good until, the mark)
         # called with who did it after a new request, a status change or a comment is
         # saved; server.py points it at the notifications (push.py)
-        self.on_news = lambda by: None
+        self.on_news = lambda by, client: None
 
     def db(self):
         """One transaction as the current scope: commits on success, rolls back on error."""
@@ -2000,7 +2000,7 @@ class Store:
                 "INSERT INTO event(request, account, kind, text) VALUES (?,?,'created',?)",
                 (rid, by, "alerta" if alert else ""),
             )
-        self.on_news(by)
+        self.on_news(by, vals["client"])
         return self.request(rid)
 
     def recent_kinds(self, since: str) -> set[tuple[int, str]]:
@@ -2046,7 +2046,7 @@ class Store:
                     (rid, by, ", ".join(edited)),
                 )
         if "status" in changed:
-            self.on_news(by)
+            self.on_news(by, changed.get("client", old["client"]))
         return self.request(rid)
 
     def comment(self, rid: int, text: str, by: int | None) -> dict:
@@ -2054,7 +2054,8 @@ class Store:
         if not text:
             raise Invalid("escreva algo")
         with self.db() as db:
-            if not db.execute("SELECT 1 FROM request WHERE id=?", (rid,)).fetchone():
+            request = db.execute("SELECT client FROM request WHERE id=?", (rid,)).fetchone()
+            if not request:
                 raise NotFound("pedido não encontrado")
             db.execute(
                 "INSERT INTO event(request, account, kind, text) VALUES (?,?,'comment',?)",
@@ -2065,14 +2066,14 @@ class Store:
             ).rowcount:
                 # Until comments have a separate timestamp write, roll the event back too.
                 raise Denied("este pedido já está em andamento")
-        self.on_news(by)
+        self.on_news(by, request["client"])
         return self.request(rid)
 
     # ---- notifications (push.py) -------------------------------------------------------------
 
     def push_subscribe(self, account: int, endpoint: str) -> None:
-        """This device gets a push from now on (nothing older than this moment). A device
-        belongs to whoever enabled it last; a person keeps their PUSH_DEVICES newest."""
+        """Enable an own device, keeping the PUSH_DEVICES newest. RLS refuses taking another
+        account's device; it must first be released by its owner or by logout."""
         with self.db() as db:
             db.execute(
                 "INSERT INTO push_sub(account, endpoint, seen) "
@@ -2088,26 +2089,36 @@ class Store:
                 (account, account, PUSH_DEVICES),
             )
 
-    def push_forget(self, endpoint: str | None = None, account: int | None = None) -> None:
+    def push_forget(
+        self,
+        endpoint: str | None = None,
+        account: int | None = None,
+        subscription: int | None = None,
+    ) -> None:
         """Drop one device (it was switched off, or its push service says it is gone), one
         person's device, or all of a person's (they signed out everywhere)."""
-        where = [f"{k}=?" for k, v in (("endpoint", endpoint), ("account", account)) if v]
+        filters = (("endpoint", endpoint), ("account", account), ("id", subscription))
+        where = [f"{k}=?" for k, v in filters if v]
         if where:
             with self.db() as db:
                 db.execute(
                     f"DELETE FROM push_sub WHERE {' AND '.join(where)}",
-                    tuple(v for v in (endpoint, account) if v),
+                    tuple(v for _, v in filters if v),
                 )
 
-    def push_targets(self, by: int | None) -> list[str]:
-        """The devices to tell about something `by` did: everyone else's who can sign in."""
+    def push_targets(self, by: int | None, client: int | None = None) -> dict[str, tuple[int, int]]:
+        """Active staff and this client's assigned sellers, except the actor (system fan-out)."""
         with self.db() as db:
             rows = db.execute(
-                "SELECT p.endpoint FROM push_sub p JOIN account a ON a.id=p.account "
-                "WHERE a.disabled=0 AND p.account IS NOT ? ORDER BY p.id",
-                (by,),
+                "SELECT p.endpoint, p.id, p.account FROM push_sub p "
+                "JOIN account a ON a.id=p.account "
+                "WHERE a.disabled=0 AND p.account IS NOT ? "
+                "AND (a.role='staff' OR (a.role='seller' AND EXISTS "
+                "(SELECT 1 FROM assignment s WHERE s.account=p.account AND s.client=?))) "
+                "ORDER BY p.id",
+                (by, client),
             ).fetchall()
-        return [r[0] for r in rows]
+        return {r[0]: (r[1], r[2]) for r in rows}
 
     def push_news(self, account: int, endpoint: str) -> list[dict]:
         """What this device has not shown yet of what others did (new requests, status

@@ -75,6 +75,10 @@ OWN_ACCOUNT = [
     ("DELETE", f"/api/me/passkeys/{CRED}"),
     ("POST", "/api/me/move"),
     ("POST", "/api/move"),
+    ("GET", "/api/push"),
+    ("POST", "/api/push"),
+    ("POST", "/api/push/off"),
+    ("POST", "/api/push/news"),
 ]
 
 BRIEFING = [
@@ -85,7 +89,7 @@ BRIEFING = [
     ("POST", f"/api/requests/{ID}/comments"),
 ]
 
-# Refused in this slice. Upload/share/report/push/usage await their own tested grants.
+# Refused in this slice. Upload/share/report/usage await their own tested grants.
 REFUSED = [
     ("GET", f"/api/clients/{ID}/meta-accounts"),
     ("PUT", f"/api/clients/{ID}/meta-accounts/([0-9]{{3,20}})"),
@@ -106,10 +110,6 @@ REFUSED = [
     ("PATCH", f"/api/posts/{ID}"),
     ("DELETE", f"/api/posts/{ID}"),
     ("POST", f"/api/posts/{ID}/publish"),
-    ("GET", "/api/push"),
-    ("POST", "/api/push"),
-    ("POST", "/api/push/off"),
-    ("POST", "/api/push/news"),
     ("POST", "/api/usage"),
 ]
 RAW = [("POST", f"/api/requests/{ID}/files"), ("POST", "/api/posts/media")]

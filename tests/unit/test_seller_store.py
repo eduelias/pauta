@@ -52,6 +52,78 @@ def test_seller_without_assignments_or_account_sees_nothing(store, sellers):
             assert db.execute("SELECT count(*) FROM client").fetchone()[0] == 0
 
 
+def test_push_targets_are_active_staff_and_assigned_sellers_except_actor(store, sellers):
+    a, b, own, other, house = sellers
+    staff = pg.member("Staff")
+    disabled = pg.member("Disabled", disabled=1)
+    expired = pg.member("Expired")
+    with pg.control() as db:
+        db.execute("UPDATE membership SET expires='2000-01-01' WHERE account=?", (expired,))
+    for aid in (a.account, b.account, staff, disabled, expired):
+        store.push_subscribe(aid, f"https://web.push.apple.com/{aid}")
+    assert list(store.push_targets(None, own["id"])) == [
+        f"https://web.push.apple.com/{a.account}",
+        f"https://web.push.apple.com/{staff}",
+    ]
+    assert list(store.push_targets(staff, other["id"])) == [
+        f"https://web.push.apple.com/{b.account}"
+    ]
+    assert list(store.push_targets(a.account, own["id"])) == [f"https://web.push.apple.com/{staff}"]
+    assert not store.push_targets(staff, house["id"])
+
+
+@pytest.mark.parametrize("role", ["seller", "staff"])
+def test_push_devices_are_owned_in_the_database(store, sellers, role):
+    a, b, own, other, _ = sellers
+    aid = a.account if role == "seller" else pg.member("Staff")
+    who = Scope(1, aid, role)
+    mine, theirs = "https://web.push.apple.com/mine", "https://web.push.apple.com/theirs"
+    store.push_subscribe(b.account, theirs)
+    store.create_request({"client": own["id"], "what": "Visible news"}, None)
+    store.create_request({"client": other["id"], "what": "Private news"}, None)
+    with acting(who):
+        store.push_subscribe(aid, mine)
+        store.push_subscribe(aid, mine)  # idempotent on this device
+        assert store.push_news(aid, mine)[0]["what"] == (
+            "Visible news" if role == "seller" else "Private news"
+        )
+        with pytest.raises(NotFound):
+            store.push_news(b.account, theirs)
+        with pytest.raises(Denied):
+            store.push_subscribe(aid, theirs)
+        with pytest.raises(Denied):
+            store.push_subscribe(b.account, mine + "-forged")
+        store.push_forget(endpoint=theirs)
+        with store.db() as db:
+            assert [r[0] for r in db.execute("SELECT endpoint FROM push_sub")] == [mine]
+        for column, value in (("endpoint", "'replacement'"), ("id", "99"), ("created", "'old'")):
+            with pytest.raises(Denied), store.db() as db:
+                db.execute(f"UPDATE push_sub SET {column}={value}")
+        store.push_forget(endpoint=mine)
+        with pytest.raises(NotFound):
+            store.push_news(aid, mine)
+    with acting(b):
+        assert store.push_news(b.account, theirs)[0]["what"] == "Private news"
+
+
+@pytest.mark.parametrize("inactive", ["disabled=1", "expires='2000-01-01'"])
+def test_inactive_seller_cannot_manage_or_read_push_devices(store, sellers, inactive):
+    a, _, own, *_ = sellers
+    endpoint = "https://web.push.apple.com/inactive"
+    with acting(a):
+        store.push_subscribe(a.account, endpoint)
+    store.create_request({"client": own["id"], "what": "Private news"}, None)
+    with pg.control() as db:
+        db.execute(f"UPDATE membership SET {inactive} WHERE account=?", (a.account,))
+    with acting(a):
+        with pytest.raises(NotFound):
+            store.push_news(a.account, endpoint)
+        with pytest.raises(Denied):
+            store.push_subscribe(a.account, endpoint + "new")
+        with store.db() as db:
+            assert db.execute("SELECT * FROM push_sub").fetchall() == []
+
+
 def test_seller_creates_unbilled_client_and_can_read_full_assigned_history(store, sellers):
     a, b, own, *_ = sellers
     historical = store.create_request({"client": own["id"], "what": "Existing request"}, None)
@@ -170,9 +242,10 @@ def test_seller_table_inventory_is_explicit_and_ungranted_tables_fail_closed(sto
     readable = {
         "client", "request", "event", "file", "campaign", "meta_account", "insight", "review",
         "report_link", "post", "ig_account", "ig_connection", "option", "setting", "meta",
+        "push_sub",
     }  # fmt: skip
     denied = {
-        "billing", "payment", "meta_connection", "meta_log", "assignment", "push_sub", "usage",
+        "billing", "payment", "meta_connection", "meta_log", "assignment", "usage",
     }  # fmt: skip
     with store.db() as db:
         tables = {r[0] for r in db.execute("SELECT tablename FROM pg_tables WHERE schemaname='t1'")}
@@ -184,7 +257,7 @@ def test_seller_table_inventory_is_explicit_and_ungranted_tables_fail_closed(sto
         for table in sorted(denied):
             with pytest.raises(Denied), store.db() as db:
                 db.execute(f"SELECT * FROM {table}")
-        for table in sorted(tables - {"client", "request"}):
+        for table in sorted(tables - {"client", "request", "push_sub"}):
             with pytest.raises(Denied), store.db() as db:
                 db.execute(f"DELETE FROM {table}")
 

@@ -33,7 +33,7 @@ def test_seller_joins_files_a_request_and_signs_back_in(live, device, monkeypatc
     page.get_by_role("button", name="Enviar pedido").click()
     expect(page).to_have_url(re.compile(r"#/pedido/\d+$"))
     expect(page.locator("textarea.req-title")).to_have_value("A seller briefing")
-    # Use the actual logout endpoint without entering Perfil's deferred push controls.
+    # Logout invalidates the session; the same passkey signs the seller back in.
     assert page.request.post(f"{base}/api/logout", data={}).status == 200
     page.reload()
     expect(page.locator("#login")).to_be_visible()

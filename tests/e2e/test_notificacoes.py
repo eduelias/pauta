@@ -11,10 +11,13 @@ import time
 
 import pytest
 from playwright.sync_api import expect
+from test_journeys import join as join_invite
 from test_perfil import join
 
+import pg
 from appserver import serve
 from fakepush import FakePush
+from pauta import auth as auth_module
 from pauta.auth import Auth
 from pauta.push import Push
 
@@ -70,7 +73,7 @@ def test_the_switch_on_perfil(live, device, fake_push):
     box.get_by_role("button", name="Ativar neste aparelho").click()
     expect(page.locator("#toast")).to_have_text("Notificações ativadas neste aparelho")
     expect(box).to_contain_text("Ativadas neste aparelho")
-    assert store.push_targets(None) == [phone]
+    assert list(store.push_targets(None)) == [phone]
     assert page.evaluate("navigator.serviceWorker.getRegistration().then((r) => r.scope)") == (
         f"{base}/"
     )
@@ -84,12 +87,12 @@ def test_the_switch_on_perfil(live, device, fake_push):
     # still has them on, it says so again by itself
     store.push_forget(account=1)
     page.evaluate("pushResume()")
-    assert store.push_targets(None) == [phone]
+    assert list(store.push_targets(None)) == [phone]
 
     box.get_by_role("button", name="Desativar").click()
     expect(page.locator("#toast")).to_have_text("Notificações desativadas neste aparelho")
     expect(box.get_by_role("button", name="Ativar neste aparelho")).to_be_visible()
-    assert store.push_targets(None) == []
+    assert not store.push_targets(None)
 
 
 def test_a_browser_that_refuses_says_so(live, device):
@@ -105,6 +108,34 @@ def test_a_browser_that_refuses_says_so(live, device):
     expect(
         page.locator("#push").get_by_role("button", name="Ativar neste aparelho")
     ).to_be_enabled()
+
+
+def test_seller_enables_only_their_own_device(live, device, fake_push, monkeypatch):
+    base, auth, store = live
+    pg.member("Team admin", is_admin=1)
+    monkeypatch.setattr(auth_module, "SELLERS_ENABLED", True)
+    token, _ = auth.create_invite(role="seller")
+    seller = device(permissions=["notifications"])
+    seller.expected.add((403, "/api/usage"))
+    page = seller.page
+    join_invite(page, base, token, "Seller A")
+    page.evaluate(STUB, fake_push.endpoint("seller"))
+    page.goto(f"{base}/#/perfil")
+    box = page.locator("#push")
+    box.get_by_role("button", name="Ativar neste aparelho").click()
+    expect(box).to_contain_text("Ativadas neste aparelho")
+    own = store.save_client({"name": "Assigned"})
+    store.set_client_sellers(
+        own["id"], {"accounts": [2], "expected": [], "confirm_history": True}, 1
+    )
+    house = store.save_client({"name": "House"})
+    store.create_request({"client": house["id"], "what": "House"}, 1)
+    assert fake_push.wait(1, seconds=0.1) == []
+    store.create_request({"client": own["id"], "what": "Assigned"}, 1)
+    assert fake_push.wait(1) == ["seller"]
+    box.get_by_role("button", name="Desativar").click()
+    expect(box.get_by_role("button", name="Ativar neste aparelho")).to_be_visible()
+    assert not store.push_targets(None, own["id"])
 
 
 def until(read, want, seconds=5.0):

@@ -175,31 +175,31 @@ def test_who_is_told(store, people):
     nato, piero, _ = people
     store.push_subscribe(nato, APPLE + "/nato")
     store.push_subscribe(piero, APPLE + "/piero")
-    assert store.push_targets(nato) == [APPLE + "/piero"]
-    assert store.push_targets(None) == [APPLE + "/nato", APPLE + "/piero"]  # the CLI did it
+    assert list(store.push_targets(nato)) == [APPLE + "/piero"]
+    assert list(store.push_targets(None)) == [APPLE + "/nato", APPLE + "/piero"]  # the CLI did it
     pg.set_member(piero, disabled=1)
-    assert store.push_targets(nato) == []
+    assert not store.push_targets(nato)
     # whoever enables a device last has it: Renato signs in on what was Piero's phone
     store.push_subscribe(nato, APPLE + "/piero")
-    assert store.push_targets(None) == [APPLE + "/nato", APPLE + "/piero"]
-    assert store.push_targets(nato) == []
+    assert list(store.push_targets(None)) == [APPLE + "/nato", APPLE + "/piero"]
+    assert not store.push_targets(nato)
 
 
 def test_forgetting_devices(store, people):
     nato, piero, _ = people
     for i in range(PUSH_DEVICES + 2):
         store.push_subscribe(nato, f"{APPLE}/{i}")
-    kept = store.push_targets(piero)
+    kept = list(store.push_targets(piero))
     assert kept == [f"{APPLE}/{i}" for i in range(2, PUSH_DEVICES + 2)]  # the newest ten
     store.push_forget(endpoint=kept[0], account=piero)  # not Piero's to switch off
     assert len(store.push_targets(piero)) == PUSH_DEVICES
     store.push_forget(endpoint=kept[0], account=nato)
     store.push_forget(endpoint=kept[1])  # its push service says it is gone
-    assert store.push_targets(piero) == kept[2:]
+    assert list(store.push_targets(piero)) == kept[2:]
     store.push_forget()  # nothing named: nothing forgotten
-    assert store.push_targets(piero) == kept[2:]
+    assert list(store.push_targets(piero)) == kept[2:]
     store.push_forget(account=nato)  # signed out everywhere
-    assert store.push_targets(piero) == []
+    assert not store.push_targets(piero)
 
 
 def test_tell_others_survives_thread_start_error(store, people, monkeypatch):
@@ -213,4 +213,4 @@ def test_tell_others_survives_thread_start_error(store, people, monkeypatch):
         raise RuntimeError("can't start new thread")
 
     monkeypatch.setattr(threading.Thread, "start", no_threads)
-    p.tell_others(nato)  # must not raise after a committed write
+    p.tell_others(nato, people[2])  # must not raise after a committed write

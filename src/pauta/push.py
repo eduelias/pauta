@@ -1,5 +1,5 @@
 """Notifications on a person's own devices (Web Push): a new request, a status change or a
-comment tells everyone else who switched them on (Perfil), on each device they did it on.
+comment tells active staff and assigned sellers except its author, on their enabled devices.
 
 A push carries no text. It only wakes the device, whose service worker (static/sw.js) then
 asks this server, signed in as the person, what to show (`POST /api/push/news`). So nothing
@@ -97,7 +97,8 @@ class Push:
         self.key_file = store.paths.push_key
         self._key: ec.EllipticCurvePrivateKey | None = None
         self._lock = threading.Lock()
-        self._queued: set[str] = set()
+        self._queued: dict[tuple[str, tuple[int, int]], set[tuple[int | None, int]]] = {}
+        self._scope = scope.Scope(scope.current().tenant, role="system")
         self._worker: threading.Thread | None = None
 
     # ---- the signing key ----------------------------------------------------------------
@@ -189,18 +190,17 @@ class Push:
         finally:
             conn.close()
 
-    def tell_others(self, by: int | None) -> None:
+    def tell_others(self, by: int | None, client: int) -> None:
         """Wake every other person's devices, off the request's thread. A device its push
         service no longer knows (404, 410: the app was removed, the permission taken back)
         is forgotten."""
-        # shortcut: seller fan-out stays off until assignment-aware targeting ships.
-        if scope.current().role == "seller":
-            return
-        targets = self.store.push_targets(by)
+        with scope.acting(self._scope):
+            targets = self.store.push_targets(by, client)
         if not targets:
             return
         with self._lock:
-            self._queued.update(targets)
+            for target in targets.items():
+                self._queued.setdefault(target, set()).add((by, client))
             if self._worker and self._worker.is_alive():
                 return
             worker = scope.thread(self._drain, name="push")
@@ -217,17 +217,25 @@ class Push:
                 if not self._queued:
                     self._worker = None
                     return
-                targets = list(self._queued)
-                self._queued.clear()
-            self._send_all(targets)
+                targets, self._queued = self._queued, {}
+            with scope.acting(self._scope):
+                self._send_all(targets)
 
-    def _send_all(self, targets: list[str]) -> None:
+    def _send_all(
+        self, targets: dict[tuple[str, tuple[int, int]], set[tuple[int | None, int]]]
+    ) -> None:
         sent = gone = failed = 0
-        for endpoint in targets:
+        for (endpoint, identity), contexts in targets.items():
+            # A slow push service must not preserve access for the rest of the batch.
+            if not any(
+                self.store.push_targets(by, client).get(endpoint) == identity
+                for by, client in contexts
+            ):
+                continue
             status = self.send(endpoint)
             if status in (404, 410):
                 try:
-                    self.store.push_forget(endpoint=endpoint)
+                    self.store.push_forget(endpoint=endpoint, subscription=identity[0])
                 except Exception as e:  # noqa: BLE001 - background thread must not crash
                     obs.event("push_failed", logging.WARNING, error=type(e).__name__)
                 gone += 1

@@ -113,14 +113,14 @@ def test_switching_off_and_signing_out_stop_the_pushes(team, fake_push, store):
     # Renato cannot switch Piero's phone off, and a missing address switches nothing off
     assert call(f"{base}/api/push/off", {"endpoint": phone}, nato)[0] == 200
     assert call(f"{base}/api/push/off", {}, piero)[0] == 200
-    assert store.push_targets(None) == [phone, tablet]
+    assert list(store.push_targets(None)) == [phone, tablet]
     assert call(f"{base}/api/push/off", {"endpoint": phone}, piero)[0] == 200
     req = a_request(base, nato)
     assert fake_push.wait(1) == ["piero-tablet"]
     assert call(f"{base}/api/logout", {}, piero)[0] == 200  # out of every device
     assert call(f"{base}/api/requests/{req['id']}/comments", {"text": "oi"}, nato)[0] == 200
     assert fake_push.wait(2, seconds=0.3) == ["piero-tablet"]
-    assert store.push_targets(None) == []
+    assert not store.push_targets(None)
 
 
 def test_a_device_its_push_service_no_longer_knows_is_forgotten(team, fake_push, store, caplog):
@@ -139,7 +139,7 @@ def test_a_device_its_push_service_no_longer_knows_is_forgotten(team, fake_push,
                 break
             fake_push.wait(99, seconds=0.01)
     assert lines == [{"event": "push", "sent": 1, "gone": 1, "failed": 0}]
-    assert store.push_targets(None) == [tablet]
+    assert list(store.push_targets(None)) == [tablet]
 
 
 def test_a_push_service_that_does_not_answer_costs_nothing(team, store, caplog):
@@ -150,11 +150,11 @@ def test_a_push_service_that_does_not_answer_costs_nothing(team, store, caplog):
     assert push.send(dead.endpoint("x")) == 0
     store.push_subscribe(2, dead.endpoint("x"))
     with caplog.at_level(logging.INFO, logger="pauta"):
-        push._send_all(store.push_targets(None))
+        push._send_all({target: {(None, None)} for target in store.push_targets(None).items()})
     events = [json.loads(r.getMessage()) for r in caplog.records]
     assert {"event": "push_failed", "status": 0} in events
     assert {"event": "push", "sent": 0, "gone": 0, "failed": 1} in events
-    assert store.push_targets(None) == [dead.endpoint("x")]  # kept: it may be back tomorrow
+    assert list(store.push_targets(None)) == [dead.endpoint("x")]  # kept: it may be back tomorrow
 
 
 def test_local_mode_has_no_notifications(store, drive, meta):

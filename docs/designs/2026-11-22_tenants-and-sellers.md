@@ -262,6 +262,56 @@ security review of the complete feature. The new linking picker uses the stored 
 inventory: an admin refreshes Meta to discover accounts not seen yet. This is still partial
 development support, not seller rollout.
 
+#### Fourth development slice — Meta persistence and notifications, 2026-12-14
+
+- Checkpoint of the third slice: `30d6969`. `auth.SELLERS_ENABLED` remains false.
+- `Meta.on_read` and `Meta.on_change` persist through explicit tenant-system callbacks
+  bound when the handler is built. Only those persistence calls are elevated; the HTTP
+  response and notification reads continue under the caller's role. Cold reads, background
+  refresh and revoked connections (including multi-portfolio executor threads with no
+  inherited scope) are covered through the fake Meta service and real HTTP/passkeys.
+- A handler currently owns one tenant's service objects. It now refuses a host resolving
+  to any other tenant, even a known host, before authentication or external-service use.
+  Per-tenant service routing and the full cross-tenant HTTP inventory remain later work.
+- Request creation, status changes and comments pass their client to `on_news(by, client)`.
+  Tenant-system fan-out targets active staff and sellers assigned to that client, excluding
+  the actor. The temporary seller fan-out suppression is removed.
+- The coalesced queue retains each original subscription's ID and owner, plus its client
+  and actor contexts. Immediately before each send it rechecks current assignment,
+  membership disablement/expiry and subscription identity. Removed/replaced subscriptions
+  and sellers who lose access are skipped, including behind a slow earlier send. A late
+  404/410 only deletes the original subscription, never its replacement. Newly assigned
+  sellers do not inherit another seller's queued deliveries.
+- `push_sub` now has own-active-account RLS for both staff and sellers, with only the insert
+  and update columns needed for subscribing and advancing the news cursor. Knowing another
+  endpoint grants no read, deletion or takeover; the owner must release it (or log out)
+  before a different person registers it. The four push routes move to `OWN_ACCOUNT` in
+  the complete route inventory. News and latest-event fallback remain assignment-filtered.
+- An empty push already accepted by the external service cannot be recalled. Its later
+  news fetch rechecks the signed-in membership and database role; after access is removed
+  it returns no former-client content (or refuses the request). The existing service worker
+  shows its generic notification if no authorized news remains. The per-send check is not
+  a lock held across the network call; an in-flight empty wake can finish after revocation.
+- Store/database and HTTP/fake-service tests cover targeting, queued reassignment,
+  disablement, expiry, unsubscribe/reuse, late gone responses, endpoint ownership and tenant
+  isolation. A virtual-authenticator browser journey covers the seller's Perfil toggle.
+
+Security review of this slice was performed directly against the changed code, callers,
+policies, worker lifecycle and tests; the `/security-review` command is unavailable in this
+harness. Review reproduced and fixed replacement-endpoint delivery and the handler's
+known-other-tenant acceptance. No remaining high-confidence security finding was identified
+within this slice; this is not approval for full seller rollout.
+
+Verification: `PAUTA_PG_REQUIRED=1 PYTEST_XDIST_AUTO_NUM_WORKERS=4 PAUTA_TRACE=1 make check`
+passed: 891 unit/API tests, 10 skipped, 172 browser tests, 96.92% coverage, and all lint,
+formatting, JavaScript, shell and workflow checks. External calls used the local fakes.
+
+Remaining rollout gates: file/report/usage permissions and external-action checks; comments
+after work starts; full seller UI restrictions and browser coverage; cross-tenant HTTP
+inventory/service routing; seller-readable settings audit; CODEOWNERS review of the earlier
+auth changes; and a fresh full-feature security review. No deployment or onboarding change
+is part of this checkpoint.
+
 1.  **Does any seller expect a second person in Pauta?** The assignment table allows
     two seller accounts on the same clients. To ask the seller programme's owner.
 2.  **The seller's name in the interface:** "Parceiro", "Vendedor" or "Afiliado".

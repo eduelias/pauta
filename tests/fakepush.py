@@ -17,6 +17,9 @@ class FakePush:
     def __init__(self):
         self.pushes: list[dict] = []  # {device, authorization, ttl, body}
         self.gone: set[str] = set()
+        self.held = threading.Event()
+        self._gate = threading.Event()
+        self._gate.set()
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -34,6 +37,9 @@ class FakePush:
                         "body": body,
                     }
                 )
+                if not fake._gate.is_set():
+                    fake.held.set()
+                    fake._gate.wait(5)
                 self.send_response(410 if device in fake.gone else 201)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
@@ -45,6 +51,13 @@ class FakePush:
     def endpoint(self, device: str) -> str:
         return f"http://{self.host}/send/{device}"
 
+    def hold(self):
+        self.held.clear()
+        self._gate.clear()
+
+    def release(self):
+        self._gate.set()
+
     def wait(self, n: int, seconds: float = 3.0) -> list[str]:
         """The devices pushed so far, once there are `n` of them (the app sends on a thread)."""
         deadline = time.monotonic() + seconds
@@ -53,5 +66,6 @@ class FakePush:
         return [p["device"] for p in self.pushes]
 
     def close(self):
+        self.release()
         self.httpd.shutdown()
         self.httpd.server_close()

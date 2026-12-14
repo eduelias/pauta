@@ -52,7 +52,7 @@ from .routes import (
     usage,
 )
 from .routes import push as push_routes
-from .scope import Denied, Scope, acting
+from .scope import Denied, Scope, acting, current
 
 STATIC = assets.STATIC
 MAX_BODY = 256 * 1024
@@ -120,8 +120,19 @@ def make_handler(
     ig = ig or Instagram.from_env(store.paths)  # Publicações: off without its app id and secret
     push = push or Push(store, contact=auth.home or "")
     store.on_news = push.tell_others  # a new request, a status, a comment: the others' devices
-    meta.on_read = store.sync_meta_accounts  # each real read keeps the account rows current
-    meta.on_change = store.sync_connections  # the connection rows follow the token files...
+    tenant_system = Scope(current().tenant, role="system")
+
+    def persist_meta_accounts(accounts):
+        # A seller may trigger a cold/background read; only its cache write is elevated.
+        with acting(tenant_system):
+            store.sync_meta_accounts(accounts)
+
+    def persist_meta_connections(connections):
+        with acting(tenant_system):
+            store.sync_connections(connections)
+
+    meta.on_read = persist_meta_accounts
+    meta.on_change = persist_meta_connections  # the connection rows follow the token files...
     store.sync_connections(meta.connections())  # ...from the start (a migrated file too)
     for row in store.meta_accounts():  # which portfolio reads each account, before any read
         if row["business_id"]:
@@ -377,7 +388,8 @@ def make_handler(
             if public_page and method not in ("GET", "HEAD"):  # the page is read-only
                 return self._json(405, {"error": "método não permitido"})
             tenant = self._tenant()
-            if tenant is None:  # an address no team is on
+            # shortcut: one tenant's service objects per handler, until tenant routing exists.
+            if tenant != tenant_system.tenant:
                 return self._json(404, {"error": "não encontrado"})
             # who is asking is read as the system, and so is a reply's reload mark; a route
             # runs as the person (below)

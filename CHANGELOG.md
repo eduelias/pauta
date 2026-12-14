@@ -22,6 +22,11 @@ come along, so their headings below have no links.
   histórico e vincular contas de anúncios explicitamente. Remover o acesso de um parceiro
   revoga os links públicos dos relatórios do cliente. O ID informado no cadastro não cria
   mais vínculos automáticos; vínculos confirmados e sugestões são preservados.
+- **Notificações de parceiros em preparação.** Pedidos, comentários e mudanças de status
+  avisam a equipe e os parceiros atribuídos ao cliente, sem avisar outros parceiros.
+  A fila confere o acesso novamente antes do envio, e cada pessoa gerencia apenas seus
+  aparelhos. Consultas Meta iniciadas por parceiros atualizam o cache sem ampliar o acesso.
+  O cadastro real de parceiros continua bloqueado.
 
 ## [1.23.2] - 2026-12-14
 

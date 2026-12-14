@@ -442,6 +442,18 @@ def _grant_seller(conn: psycopg.Connection, tenant: int, app: str) -> None:
           WITH CHECK (request IN (SELECT id FROM request)
             AND account=NULLIF(current_setting('pauta.account', true), '')::bigint
             AND kind IN ('created', 'edited', 'comment', 'file'));
+        ALTER TABLE {schema}.push_sub ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS own_device ON {schema}.push_sub;
+        CREATE POLICY own_device ON {schema}.push_sub TO {staff}, {seller}
+          USING (account=NULLIF(current_setting('pauta.account', true), '')::bigint
+            AND account IN (SELECT id FROM {schema}.account WHERE disabled=0))
+          WITH CHECK (account=NULLIF(current_setting('pauta.account', true), '')::bigint
+            AND account IN (SELECT id FROM {schema}.account WHERE disabled=0));
+        REVOKE INSERT, UPDATE ON {schema}.push_sub FROM {staff};
+        GRANT SELECT, DELETE ON {schema}.push_sub TO {staff}, {seller};
+        GRANT INSERT (account, endpoint, seen), UPDATE (account, seen)
+          ON {schema}.push_sub TO {staff}, {seller};
+        GRANT USAGE ON SEQUENCE {schema}.push_sub_id_seq TO {seller};
     """)
 
 
