@@ -40,6 +40,21 @@ def test_health(site):
     assert raw(base, "POST", "/healthz")[0] == 405
 
 
+def test_maintenance_blocks_reads_writes_and_media_but_keeps_health(site, monkeypatch):
+    base, _, _ = site
+    monkeypatch.setenv("PAUTA_MAINTENANCE", "on")
+    for method, path in [
+        ("GET", "/"),
+        ("GET", "/api/me"),
+        ("POST", "/api/clients"),
+        ("GET", "/api/media/token.jpg"),
+    ]:
+        assert raw(base, method, path)[0] == 503
+    assert call(f"{base}/healthz")[0] == 200
+    monkeypatch.delenv("PAUTA_MAINTENANCE")
+    assert raw(base, "GET", "/")[0] == 200
+
+
 def test_health_reports_a_broken_database(site, monkeypatch):
     base, _, store = site
 
