@@ -64,7 +64,7 @@ def test_this_release_runs_on_a_database_a_newer_one_added_to(a_newer_layout):
     assert store.clients() and store.requests() and store.members() == []
     assert store.set_options("kind", ["Só isso"]) and store.table("billing")
     store.delete_request(r["id"])
-    store.delete_client(c["id"])
+    store.save_client({"state": "Encerrado"}, c["id"])
 
 
 def test_reopening_keeps_data_and_edited_lists(store):
@@ -91,7 +91,7 @@ def test_set_options(store):
 # ---- clients -------------------------------------------------------------------------------
 
 
-def test_client_create_update_delete(store, client):
+def test_client_create_update_inactivate(store, client):
     assert client["state"] == "Ativo" and client["access"] == "Pendente"
     with pytest.raises(Invalid, match="nome"):
         store.save_client({"segment": "x"})
@@ -102,16 +102,15 @@ def test_client_create_update_delete(store, client):
     assert store.save_client({"name": "Clínica Bem Estar"}, client["id"])["id"] == client["id"]
     with pytest.raises(NotFound):
         store.save_client({"notes": "x"}, 999)
-    store.delete_client(client["id"])
-    with pytest.raises(NotFound):
-        store.client(client["id"])
-    with pytest.raises(NotFound):
+    store.save_client({"state": "Encerrado"}, client["id"])
+    assert store.client(client["id"])["state"] == "Encerrado"
+    with pytest.raises(Invalid, match="Inativar"):
         store.delete_client(client["id"])
 
 
 def test_client_with_requests_cannot_be_deleted(store, client):
     new_request(store, client)
-    with pytest.raises(Invalid, match="Encerrado"):
+    with pytest.raises(Invalid, match="Inativar"):
         store.delete_client(client["id"])
 
 
@@ -212,22 +211,17 @@ def test_ads_page_is_free_text(store, client):
     assert len(store.save_client({"ads_page": "x" * 900}, client["id"])["ads_page"]) == 500
 
 
-def test_deleting_a_client_with_its_requests(store, client):
+def test_legacy_delete_cannot_remove_client_requests(store, client):
     r = store.comment(new_request(store, client)["id"], "x", None)
     new_request(store, client)
     keep = store.save_client({"name": "Outro"})
     kept = new_request(store, keep)
-    assert store.delete_client(client["id"], with_requests=True) == 2
-    with pytest.raises(NotFound):
-        store.request(r["id"])
-    assert [x["id"] for x in store.requests()] == [kept["id"]]
-    with store.db() as conn:  # timelines went too
-        assert (
-            conn.execute("SELECT COUNT(*) FROM event WHERE request=?", (r["id"],)).fetchone()[0]
-            == 0
-        )
-    assert store.delete_client(keep["id"], with_requests=True) == 1
-    with pytest.raises(NotFound):
+    with pytest.raises(Invalid, match="Inativar"):
+        store.delete_client(client["id"], with_requests=True)
+    assert store.request(r["id"])["events"] == r["events"]
+    assert len(store.requests()) == 3
+    assert store.request(kept["id"])["client"] == keep["id"]
+    with pytest.raises(Invalid, match="Inativar"):
         store.delete_client(999, with_requests=True)
 
 
@@ -419,12 +413,12 @@ def test_today_is_the_teams_day_not_the_servers(store, client, monkeypatch):
         assert conn.execute("SELECT ended FROM billing").fetchone()[0] == "2031-03-09"
 
 
-def test_deleting_a_client_takes_its_ledger(store, client):
+def test_inactivating_a_client_keeps_its_ledger(store, client):
     store.add_payment(client["id"], {"paid_on": "2026-10-29", "amount": 100}, None)
-    store.delete_client(client["id"])
+    store.save_client({"state": "Encerrado"}, client["id"])
     with store.db() as db:
-        assert db.execute("SELECT COUNT(*) FROM payment").fetchone()[0] == 0
-        assert db.execute("SELECT COUNT(*) FROM billing").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM payment").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM billing").fetchone()[0] == 1
 
 
 def test_recent_kinds_are_the_open_ones_and_the_ones_opened_since(store):

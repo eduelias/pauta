@@ -10,6 +10,14 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Changed
+
+- **Clientes inativos, histórico preservado.** Inativar substitui a exclusão permanente;
+  pagamentos, pedidos e campanhas continuam disponíveis. A equipe pode reativar o cliente,
+  com registro de quem alterou a situação e quando. “Encerrado” passa a aparecer como “Inativo”.
+- Clientes inativos não recebem novos pedidos nem publicações agendadas. Antes de inativar,
+  resolva os agendamentos e aguarde publicações em andamento; anúncios na Meta não são pausados.
+
 ## [1.23.2] - 2026-12-14
 
 ### Fixed

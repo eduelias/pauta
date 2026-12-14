@@ -192,7 +192,7 @@ def test_keyboard_and_screen_reader_reach_a_request(live, device):
     for name in ("Tipo", "Objetivo", "Região", "Prazo", "Responsável", "Verba", "O que falta"):
         expect(page.get_by_label(name, exact=True)).to_have_count(1)
     page.goto(f"{base}/#/cliente/1")
-    page.get_by_role("button", name="Excluir cliente").click()
+    page.get_by_role("button", name="Inativar cliente").click()
     expect(page.locator("#modal")).to_be_visible()
     page.keyboard.press("Escape")
     expect(page.locator("#modal")).to_be_hidden()
