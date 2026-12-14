@@ -515,30 +515,31 @@ async function fillReach(url) {
   });
 }
 
-const campState = { skipped: false };  // "ver ignoradas", for the session
+const campState = { skipped: false, inactive: false };  // list filters, for the session
 async function viewCampaigns(query) {
   if (!metaVisible()) { location.hash = "#/"; return; }
   const seq = LOADING ? NAV_SEQ : ++NAV_SEQ;
   const st = readPeriod(query);
   const [since, until] = periodDates(st.p, st);
-  const url = `/api/campaigns?since=${since}&until=${until}${campState.skipped && ME.is_admin ? "&include_skipped=1" : ""}`;
+  const client = query.get("client") || "";
+  const url = `/api/campaigns?since=${since}&until=${until}${campState.skipped && ME.is_admin ? "&include_skipped=1" : ""}${campState.inactive ? "&include_inactive=1" : ""}${client ? `&client=${encodeURIComponent(client)}` : ""}`;
   const doc = await api("GET", url);
   if (seq !== NAV_SEQ || !onScreen("#/campanhas")) return;
   savePeriod(st);
   trackPeriod(st);  // after the call: an api_slow row sits next to the period that cost it
-  keepHash(`#/campanhas?${periodQuery(st)}`);
+  keepHash(`#/campanhas?${periodQuery(st)}${client ? `&client=${encodeURIComponent(client)}` : ""}`);
   const n = doc.clients.reduce((a, c) => a + c.campaigns.filter((k) => k.state !== "skipped").length, 0);
   // a campaign younger than the period has numbers only from its "ativa desde" on
   const late = doc.clients.some((c) => c.campaigns.some((k) => k.state !== "skipped" && k.started && k.started > since));
   // the daily check (Visto hoje): clients still to see first, the seen ones sink; a client
   // whose linked accounts hold no campaign (nothing to check) comes last, so a portfolio
   // just connected shows up instead of looking like a failed connection
-  const checkable = doc.clients.filter((c) => c.campaigns.length);
-  const clients = [...checkable.filter((c) => !c.seen_today), ...checkable.filter((c) => c.seen_today), ...doc.clients.filter((c) => !c.campaigns.length)];
+  const checkable = doc.clients.filter((c) => c.campaigns.length && c.state !== "Encerrado");
+  const clients = [...checkable.filter((c) => !c.seen_today), ...checkable.filter((c) => c.seen_today), ...doc.clients.filter((c) => !c.campaigns.length || c.state === "Encerrado")];
   const seen = doc.seen || { done: 0, total: checkable.length };
   // "Visto hoje: todos" while a client with a live campaign is still to see today
   const toSee = checkable.filter((c) => !c.seen_today && c.campaigns.some((k) => k.state === "active"));
-  const seenBox = (c) => c.seen_today
+  const seenBox = (c) => c.state === "Encerrado" ? '<span class="tag">Cliente inativo · histórico</span>' : c.seen_today
     ? `<span class="seen" title="${esc(c.seen_today.at ? `às ${stamp(c.seen_today.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "")}">${icon("check")}visto hoje${c.seen_today.by ? ` por ${esc(firstName(c.seen_today.by))}` : ""}</span>`
     : `<span class="row-gap"><button class="btn small" data-seen="${c.id}" data-name="${esc(c.name)}">${icon("check")}Visto hoje</button><button class="btn ghost small icon-only" data-seen="${c.id}" data-name="${esc(c.name)}" data-note="1" title="Visto hoje, com uma nota" aria-label="Visto hoje, com uma nota">${icon("msg")}</button></span>`;
   const head = `<div class="krow khead" aria-hidden="true"><div class="kname">Campanha</div>${METRIC_COLS.map(([key, label]) => `<div class="km km-${key}"><span>${label}</span></div>`).join("")}${ME.is_admin ? `<div class="kact"></div>` : ""}</div>`;
@@ -556,7 +557,7 @@ async function viewCampaigns(query) {
     <div class="krows">${head}
       <div class="krow ktotal"><div class="kname"><b>Total do cliente</b></div>${metricCells(clientTotals(c), true)}${ME.is_admin ? `<div class="kact"></div>` : ""}</div>
       ${c.campaigns.map((k) => `<div class="krow ${k.state === "skipped" ? "skipped" : ""}" data-id="${k.id}">
-        <div class="kname"><a href="#/campanha/${k.id}"><b>${esc(k.name)}</b></a>${stateTag(k)}${sinceTag(k)}</div>
+        <div class="kname"><a href="#/campanha/${k.id}"><b>${esc(k.name)}</b></a>${c.state === "Encerrado" ? '<span class="muted small">Último status registrado:</span>' : ""}${stateTag(k)}${sinceTag(k)}</div>
         ${metricCells(k, false, doc.reach_pending)}
         ${ME.is_admin ? `<div class="kact">${k.state === "skipped"
           ? `<button class="btn icon-only small" data-follow="${k.id}" data-name="${esc(k.name)}" title="Voltar a acompanhar" aria-label="Acompanhar">${icon("eye")}</button>`
@@ -565,7 +566,7 @@ async function viewCampaigns(query) {
     </div></section>`;
   const empty = `<div class="panel empty"><span class="big">📣</span>Nenhuma campanha ativa nas contas vinculadas.${ME.is_admin ? ` Vincule contas em <a href="#/configuracoes">Configurações → Meta</a>.` : ""}</div>`;
   app.innerHTML = `<div>
-    <div class="head"><div><h1>Campanhas</h1><p>${n} ${n === 1 ? "campanha acompanhada" : "campanhas acompanhadas"} de ${checkable.length} ${checkable.length === 1 ? "cliente" : "clientes"}.</p></div>
+    <div class="head"><div><h1>Campanhas</h1><p>${n} campanhas listadas. Clientes inativos aparecem apenas como histórico.</p><label class="toggle small"><input type="checkbox" id="showinactive" ${campState.inactive ? "checked" : ""}>Incluir clientes inativos</label></div>
       ${ME.is_admin ? `<div class="actions"><label class="toggle small"><input type="checkbox" id="showskipped" ${campState.skipped ? "checked" : ""}>ver ignoradas</label>
         <button class="btn" id="syncnow">${icon("swap")}Atualizar agora</button></div>` : ""}</div>
     ${campTabs(st, "")}
@@ -573,7 +574,8 @@ async function viewCampaigns(query) {
     <p class="synced" id="synced"><span class="muted small" id="syncline">${syncLine(doc.last_sync)}</span>${clients.length ? `<b id="seenline" class="${seen.done >= seen.total ? "alldone" : ""}">Hoje: ${seen.done} de ${seen.total} ${seen.total === 1 ? "cliente visto" : "clientes vistos"}</b>` : ""}${toSee.length ? `<button class="btn small" id="seenall" title="Marca visto hoje em todos os clientes com campanha ativa que ainda não foram vistos">${icon("check")}Visto hoje: todos</button>` : ""}${late ? `<span class="muted small" id="latenote">Campanha que começou depois de ${esc(shortDay(since))} só tem números a partir de "ativa desde".</span>` : ""}</p>
     <div id="cblocks">${clients.length ? clients.map(block).join("") : empty}</div>
   </div>`;
-  const redraw = () => viewCampaigns(new URLSearchParams(periodQuery(st)));
+  const redraw = () => viewCampaigns(new URLSearchParams(`${periodQuery(st)}${client ? `&client=${encodeURIComponent(client)}` : ""}`));
+  $("#showinactive").addEventListener("change", (e) => { campState.inactive = e.target.checked; redraw(); });
   bindPeriod(st, redraw);
   if (doc.reach_pending) fillReach(url);
   $("#showskipped")?.addEventListener("change", (e) => { campState.skipped = e.target.checked; redraw(); });
@@ -841,7 +843,7 @@ async function viewCampaign(query, id) {
   app.innerHTML = `<div>
     <div class="crumb"><a href="#/campanhas">Campanhas</a><span>/</span><span>${esc(k.name)}</span></div>
     <div class="head"><div>
-      <div class="row-gap"><a class="cl" href="#/cliente/${k.client}">${avatar(k.client_name || "?", "md")}<span style="font-size:16px">${esc(k.client_name || "—")}</span></a>${stateTag(k)}</div>
+      <div class="row-gap"><a class="cl" href="#/cliente/${k.client}">${avatar(k.client_name || "?", "md")}<span style="font-size:16px">${esc(k.client_name || "—")}</span></a>${k.client_state === "Encerrado" ? '<span class="tag">Cliente inativo · histórico; último status registrado:</span>' : ""}${stateTag(k)}</div>
       <h1 id="kname">${esc(k.name)}</h1>
       <p>${when}${k.objective ? ` · objetivo: ${esc(objectiveLabel(k.objective))}` : ""}${k.request ? ` · <a href="#/pedido/${k.request}">Pedido #${k.request}</a>` : ""}</p>
     </div><div class="actions"><button class="btn primary" id="mkreport" title="Uma tela limpa, com as métricas marcadas abaixo, para tirar um print e mandar ao cliente">${icon("send")}Gerar relatório</button></div></div>

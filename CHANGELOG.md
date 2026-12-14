@@ -10,6 +10,13 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Fixed
+
+- Pedidos de clientes inativos ficam no histórico e em Todos, fora do Painel, Quadro e
+  filtros de trabalho ativo, preservando o status original. Campanhas históricas podem
+  ser consultadas pelo cliente ou pelo filtro de inativos, sem entrar nos alertas ou
+  no Visto hoje e sem buscar alcance atual na Meta.
+
 ## [1.25.0] - 2026-12-14
 
 ### Changed

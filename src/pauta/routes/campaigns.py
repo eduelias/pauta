@@ -119,13 +119,18 @@ def install(route, store, auth, drive, meta):
         q = parse_qs(urlparse(self.path).query)
         states = CAMPAIGN_STATES if q.get("include_skipped", [""])[0] == "1" else TRACKED_STATES
         clients = store.campaign_rows(since, until, states)
+        client_states = {c["id"]: c["state"] for c in store.clients()}
         linked = [r for r in store.meta_accounts() if r["client"]]
         listed = {c["id"] for c in clients}
         for r in linked:  # clients with accounts and no campaign come after, by name
             if r["client"]["id"] not in listed:
                 listed.add(r["client"]["id"])
-                clients.append({**r["client"], "campaigns": []})
+                clients.append(
+                    {**r["client"], "state": client_states[r["client"]["id"]], "campaigns": []}
+                )
         client = q.get("client", [""])[0]
+        if not client and q.get("include_inactive") != ["1"]:
+            clients = [c for c in clients if c["state"] != "Encerrado"]
         if client:
             if not (client.isascii() and client.isdigit()):
                 raise Invalid("cliente inválido")
@@ -141,7 +146,7 @@ def install(route, store, auth, drive, meta):
             (k["account_id"], k["meta_id"])
             for c in clients
             for k in c["campaigns"]
-            if k["meta_id"] and k["account_id"]
+            if k["meta_id"] and k["account_id"] and c["state"] != "Encerrado"
         ]
         reach, reach_pending = _reach_served(self, pairs, since, until)
         live = _live_accounts(self)
@@ -164,7 +169,7 @@ def install(route, store, auth, drive, meta):
             for k in c["campaigns"]:
                 k["cpl_cents"] = cents_per(k["spend_cents"], k["link_clicks"])
                 k["reach"] = reach.get(k["meta_id"])
-        checkable = [c for c in clients if c["campaigns"]]
+        checkable = [c for c in clients if c["campaigns"] and c["state"] != "Encerrado"]
         return {
             "since": since,
             "until": until,
@@ -224,6 +229,7 @@ def install(route, store, auth, drive, meta):
         entries for this month), dated `until` (today), with this month's numbers as the
         snapshot (so the note sits next to the numbers it was about). Returns how many
         campaigns were marked."""
+        clients = [c for c in clients if c["state"] != "Encerrado"]
         rows = [k for c in clients for k in c["campaigns"]]
         reach = _reach(
             self, [(k["account_id"], k["meta_id"]) for k in rows if k["meta_id"]], since, until
@@ -264,7 +270,8 @@ def install(route, store, auth, drive, meta):
         team's day, not the server's), with this month's numbers as the snapshot. Returns
         the client's check status."""
         cid = int(cid)
-        store.client(cid)
+        if store.client(cid)["state"] == "Encerrado":
+            raise Invalid("cliente inativo: consulte o histórico de campanhas")
         note = str(body.get("note") or "").strip()[:500]
         since, until = _this_month(self)
         clients = [c for c in store.campaign_rows(since, until, ("active",)) if c["id"] == cid]
@@ -283,10 +290,18 @@ def install(route, store, auth, drive, meta):
         note = str(body.get("note") or "").strip()[:500]
         since, until = _this_month(self)
         seen = store.seen_on(until)
-        clients = [c for c in store.campaign_rows(since, until, ("active",)) if c["id"] not in seen]
+        clients = [
+            c
+            for c in store.campaign_rows(since, until, ("active",))
+            if c["id"] not in seen and c["state"] != "Encerrado"
+        ]
         n = _review(self, viewer, clients, note, since, until) if clients else 0
         done = store.seen_on(until)
-        checkable = store.campaign_rows(since, until, TRACKED_STATES)  # as GET /api/campaigns
+        checkable = [
+            c
+            for c in store.campaign_rows(since, until, TRACKED_STATES)
+            if c["state"] != "Encerrado"
+        ]
         return {
             "clients": len(clients),
             "campaigns": n,
@@ -335,6 +350,8 @@ def install(route, store, auth, drive, meta):
         return k
 
     def _campaign_reach(self, k: dict, since: str, until: str) -> int | None:
+        if k.get("client_state") == "Encerrado":
+            return None
         pairs = [(k["account_id"], k["meta_id"])] if k["meta_id"] and k["account_id"] else []
         return _reach(self, pairs, since, until).get(k["meta_id"])
 

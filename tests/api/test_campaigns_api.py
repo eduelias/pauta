@@ -66,6 +66,29 @@ def synced(team, fake_meta):
     return base, nato, piero, sync_now(base, nato)
 
 
+def test_inactive_campaigns_are_history_not_daily_work(team, fake_meta):
+    base, nato, piero, _ = synced(team, fake_meta)
+    before = call(f"{base}/api/campaigns", cookie=piero)[1]
+    client = before["clients"][0]
+    cid = client["id"]
+    kid = client["campaigns"][0]["id"]
+    assert call(f"{base}/api/clients/{cid}", {"state": "Encerrado"}, nato, "PATCH")[0] == 200
+    assert cid not in [c["id"] for c in call(f"{base}/api/campaigns", cookie=piero)[1]["clients"]]
+    assert cid not in [
+        c["id"] for c in call(f"{base}/api/campaigns/overview", cookie=piero)[1]["clients"]
+    ]
+    history = call(f"{base}/api/campaigns?client={cid}", cookie=piero)[1]
+    assert history["clients"][0]["state"] == "Encerrado"
+    assert history["seen"]["total"] == 0
+    assert history["reach_pending"] is False
+    assert all(k["reach"] is None for k in history["clients"][0]["campaigns"])
+    one = call(f"{base}/api/campaigns/{kid}", cookie=piero)[1]["campaign"]
+    assert one["client_state"] == "Encerrado" and one["reach"] is None
+    assert call(f"{base}/api/clients/{cid}/reviews", {}, piero)[0] == 400
+    all_clients = call(f"{base}/api/campaigns?include_inactive=1", cookie=piero)[1]["clients"]
+    assert cid in [c["id"] for c in all_clients]
+
+
 def test_sync_then_the_list(team, fake_meta):
     base, nato, piero, m = synced(team, fake_meta)
     assert m["sync_error"] == "" and not m["syncing"]
