@@ -183,10 +183,11 @@ async function viewNewClient() {
 async function viewClient(_q, id, previousRoot = null) {
   let c = await api("GET", `/api/clients/${id}`);
   if (previousRoot && !previousRoot.isConnected) return;
-  const open = c.requests.filter(isOpen).sort(sortOpen);
-  const past = c.requests.filter((r) => !isOpen(r));
+  const open = c.state === "Encerrado" ? [] : c.requests.filter(isOpen).sort(sortOpen);
+  const past = c.requests.filter((r) => c.state === "Encerrado" || !isOpen(r));
   app.innerHTML = `<div>
     <div class="crumb"><a href="#/clientes">Clientes</a><span>/</span><span>${esc(c.name)}</span></div>
+    ${c.state === "Encerrado" ? `<p class="muted">Cliente inativo: pedidos e campanhas abaixo são históricos. Os status originais foram preservados.</p><a class="btn small" href="#/campanhas?client=${c.id}">Histórico de campanhas</a>` : ""}
     <div class="client-hero">${avatar(c.name, "lg")}<div style="flex:1;min-width:200px"><h1 id="cname">${esc(c.name)} <span class="state ${esc(c.state)}">${esc(clientStateLabel(c.state))}</span></h1>
       <p class="muted" style="margin:4px 0 0">${esc(c.segment || "Sem segmento")}${c.since ? ` · cliente desde ${esc(fmtDate(c.since, { month: "long", year: "numeric" }))}` : ""}</p></div>
       ${c.state !== "Encerrado" ? `<a class="btn primary" href="#/novo/${c.id}">${icon("plus")}Novo pedido</a>` : ""}</div>

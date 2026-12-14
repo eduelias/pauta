@@ -144,6 +144,31 @@ def test_cancel_keeps_the_client(admin):
     assert len(store.clients()) == 1
 
 
+def test_inactive_requests_keep_status_but_leave_active_queues(admin):
+    base, store, page = admin
+    c = store.save_client({"name": "Cliente histórico"})
+    r = store.create_request(
+        {
+            "client": c["id"],
+            "what": "Histórico aguardando",
+            "status": "waiting",
+            "due": "2026-01-01",
+        },
+        None,
+    )
+    store.save_client({"state": "Encerrado"}, c["id"])
+    for route in ("#/", "#/quadro", "#/pedidos?f=open", "#/pedidos?f=waiting", "#/pedidos?f=late"):
+        page.goto(f"{base}/{route}")
+        expect(page.locator("#app > .fadein")).to_have_count(1)
+        expect(page.locator("#app")).not_to_contain_text("Histórico aguardando")
+    page.goto(f"{base}/#/pedidos?f=all")
+    expect(page.locator("#rows")).to_contain_text("Histórico aguardando")
+    expect(page.locator("#rows")).to_contain_text("Cliente inativo")
+    page.goto(f"{base}/#/cliente/{c['id']}")
+    expect(page.locator("#app")).to_contain_text("Histórico aguardando")
+    assert store.request(r["id"])["status"] == "waiting"
+
+
 def test_whatsapp_is_asked_right_under_the_name_and_missing_ones_are_marked(admin):
     """The report's "Abrir conversa" needs the client's WhatsApp; almost no client had one.
     The form asks for it right under the name, with the hint, and the list marks the

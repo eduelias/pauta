@@ -9,11 +9,11 @@ async function viewDash() {
   const balances = metaVisible() ? api("GET", "/api/campaigns/overview") : null;
   balances?.catch(() => {});  // its own failure isn't the Painel's
   const [reqs, clients] = await Promise.all([loadReqs(), api("GET", "/api/clients")]);
-  const open = reqs.filter(isOpen);
+  const open = reqs.filter((r) => r.client_state !== "Encerrado" && isOpen(r));
   const late = open.filter(isLate);
   const waiting = open.filter((r) => r.status === "waiting");
   const since = addDays(todayISO(), -30);
-  const done = reqs.filter((r) => r.status === "done" && (r.done_on || "") >= since)
+  const done = reqs.filter((r) => r.client_state !== "Encerrado" && r.status === "done" && (r.done_on || "") >= since)
     .sort((a, b) => (b.done_on || "").localeCompare(a.done_on || ""));
   const active = clients.filter((c) => c.state === "Ativo").length;
   const attention = open.filter((r) => r.status !== "waiting").sort(sortOpen).slice(0, 8);
@@ -65,7 +65,7 @@ async function viewBoard() {
   if (!onScreen("#/quadro")) return;
   const since = addDays(todayISO(), -30);
   const cols = ["todo", "doing", "waiting", "done", ...(showCancelled ? ["cancelled"] : [])];
-  const inCol = (s) => reqs.filter((r) => r.status === s && (s !== "done" || (r.done_on || "") >= since)).sort(sortOpen);
+  const inCol = (s) => reqs.filter((r) => r.client_state !== "Encerrado" && r.status === s && (s !== "done" || (r.done_on || "") >= since)).sort(sortOpen);
   app.innerHTML = `<div>
     <div class="head"><div><h1>Quadro</h1><p>Arraste um cartão para mudar o status.</p></div>
       <div class="actions"><label class="toggle"><input type="checkbox" id="showc" ${showCancelled ? "checked" : ""}>Cancelados</label></div></div>
@@ -144,6 +144,7 @@ async function viewList(query) {
   let q = query.get("q") || "";
   let client = query.get("c") || "";
   const clients = [...new Map(reqs.map((r) => [r.client, r.client_name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const matchStatus = (r, key) => key === "all" || (r.client_state !== "Encerrado" && ((key === "open" && isOpen(r)) || (key === "late" && isLate(r)) || r.status === key));
   app.innerHTML = `<div>
     <div class="head"><div><h1>Pedidos</h1><p>Tudo o que foi pedido, do mais urgente ao menos.</p></div>
       <div class="actions"><a class="btn primary" href="#/novo">${icon("plus")}Novo pedido</a></div></div>
@@ -156,13 +157,13 @@ async function viewList(query) {
   const draw = () => {
     const needle = q.trim().toLowerCase();
     let rows = reqs.filter((r) =>
-      (f === "all" || (f === "open" && isOpen(r)) || (f === "late" && isLate(r)) || r.status === f) &&
+      matchStatus(r, f) &&
       (!client || String(r.client) === client) &&
       (!needle || [r.client_name, r.kind, r.what, r.goal, r.missing, `#${r.id}`].join(" ").toLowerCase().includes(needle)));
     rows = ["done", "cancelled", "all"].includes(f) ? rows.sort((a, b) => b.id - a.id) : rows.sort(sortOpen);
     $("#rows").innerHTML = rows.length ? `<table class="table"><thead><tr><th>Nº</th><th>Cliente</th><th>Tipo</th><th>O que fazer</th><th>Prazo</th><th>Status</th></tr></thead><tbody>
       ${rows.map((r) => `<tr data-id="${r.id}"><td class="num">#${r.id}</td>
-        <td><span class="cl">${avatar(r.client_name)}${esc(r.client_name)}</span></td>
+        <td><span class="cl">${avatar(r.client_name)}${esc(r.client_name)}</span>${r.client_state === "Encerrado" ? '<span class="muted small">Cliente inativo · histórico</span>' : ""}</td>
         <td class="kind-cell"><span class="tag">${esc(r.kind || "—")}</span></td>
         <td class="what-cell"><div><a href="#/pedido/${r.id}">${esc(r.what)}</a></div></td>
         <td class="nowrap">${dueBadge(r) || '<span class="faint">—</span>'} ${prio(r.priority)}</td>
