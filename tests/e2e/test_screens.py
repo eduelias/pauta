@@ -199,3 +199,30 @@ def test_long_links_do_not_widen_a_phone_screen(signed_in, live):
             " e.getBoundingClientRect().right > 391 && !e.closest('.board-wrap')).length"
         )
         assert past == 0, f"{route}: {past} elements run past a 390px phone"
+
+
+def test_pedidos_counts_and_phone_ux(signed_in, live):
+    """Pedidos shows counts on filter pills and keeps Tipo visible on phones; phones get
+    quick-links on Painel and a tap hint on Quadro."""
+    base, open_device = signed_in
+    store = live[2]
+    r2 = store.create_request({"client": 1, "kind": "Criar campanha", "what": "Novo anúncio"}, None)
+    store.update_request(r2["id"], {"status": "done"}, None)
+    page = open_device(viewport={"width": 390, "height": 844}, is_mobile=True).page
+
+    page.goto(f"{base}/#/")
+    expect(page.locator(".quicklinks")).to_be_visible()
+    expect(page.locator(".quicklinks a[href='#/configuracoes']")).to_be_visible()
+
+    page.goto(f"{base}/#/quadro")
+    expect(page.locator(".board-hint-touch")).to_be_visible()
+    expect(page.locator(".board-hint-drag")).to_be_hidden()
+
+    page.goto(f"{base}/#/pedidos")
+    reqs = store.requests()
+    n_open = sum(1 for r in reqs if r["status"] in ("todo", "doing", "waiting"))
+    n_done = sum(1 for r in reqs if r["status"] == "done")
+    expect(page.locator("#filters button[data-f='open'] .n")).to_have_text(str(n_open))
+    expect(page.locator("#filters button[data-f='done'] .n")).to_have_text(str(n_done))
+    expect(page.locator("#filters button[data-f='all'] .n")).to_have_text(str(len(reqs)))
+    expect(page.locator("#rows td.kind-cell").first).to_be_visible()

@@ -62,6 +62,7 @@ body {
 }
 a { color: inherit; text-decoration: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
+:where(a, button, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }
 h1, h2, h3 { margin: 0; letter-spacing: -.02em; line-height: 1.2; }
 h1 { font-size: 28px; font-weight: 750; }
@@ -172,7 +173,7 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
   letter-spacing: .01em; }
 .field > .hint { font-size: 12.5px; color: var(--muted); }
 /* the WhatsApp number, right under the name: the report's "Abrir conversa" needs it */
-.field.wa > label { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 13.5px; }
+.field.wa > label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-size: 13.5px; }
 .field.wa > label .i { width: 15px; height: 15px; color: #25d366; }
 .field.wa .input { border-color: color-mix(in srgb, #25d366 55%, var(--line)); }
 .input, select.input, textarea.input {
@@ -266,6 +267,7 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
   -webkit-box-orient: vertical; overflow: hidden; line-height: 1.42; }
 .rcard .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px;
   font-size: 12.5px; color: var(--muted); }
+.rcard .meta > * { white-space: nowrap; }
 .rcard .missing { margin-top: 8px; font-size: 13px; color: var(--s-waiting); background: var(--s-waiting-bg);
   border-radius: 8px; padding: 6px 9px; }
 
@@ -332,8 +334,18 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
 }
 .empty { text-align: center; color: var(--muted); padding: 26px 10px; font-size: 14px; }
 .empty .big { font-size: 30px; display: block; margin-bottom: 6px; }
+.quicklinks { display: none; }
+@media (max-width: 899px) {
+  .quicklinks { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .quicklinks .btn { height: 34px; padding: 0 12px; font-size: 13px; }
+}
 
 /* ---- board -------------------------------------------------------------------------- */
+.board-hint-touch { display: none; }
+@media (hover: none), (max-width: 899px) {
+  .board-hint-drag { display: none; }
+  .board-hint-touch { display: inline; }
+}
 .board { display: grid; grid-template-columns: repeat(4, minmax(250px, 1fr)); gap: 14px;
   align-items: start; }
 .board.with-cancelled { grid-template-columns: repeat(5, minmax(240px, 1fr)); }
@@ -382,7 +394,7 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
   .table td.num { display: none; }
   .table td.what-cell { grid-column: 1 / -1; max-width: none; }
   .table td.what-cell div { white-space: normal; }
-  .table td.kind-cell { display: none; }
+  .table td.kind-cell { justify-self: end; }
   .cl { white-space: normal; }  /* a long client name wraps on a phone */
 }
 
@@ -444,12 +456,16 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
 .ccard .top { display: flex; gap: 12px; align-items: center; min-width: 0; }
 .ccard .top b { display: block; font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ccard .top span { font-size: 13px; color: var(--muted); }
-.ccard .foot { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted);
+.ccard .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--muted);
   border-top: 1px solid var(--line-2); padding-top: 12px; }
+.ccard .foot > * { white-space: nowrap; }
+.ccard .foot .open, .ccard .foot .cmeta { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
 .ccard .foot .open { color: var(--accent); font-weight: 650; }
+.ccard .foot .open .i, .ccard .foot .cmeta .i { width: 14px; height: 14px; }
 .ccard.closed { opacity: .6; }
-/* a client without a WhatsApp number: the report's "Abrir conversa" can't open for it */
-.nowa { display: inline-flex; align-items: center; gap: 4px; color: var(--s-waiting); font-size: 13px; font-weight: 600; }
+/* a client without a WhatsApp number: compact icon badge with tooltip */
+.nowa { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border-radius: 99px; background: var(--s-waiting-bg); color: var(--s-waiting); flex: none; }
 .nowa .i { width: 13px; height: 13px; }
 /* cards or a list, and what to order by: to the right of the search and the states */
 .ctools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
@@ -489,8 +505,6 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
   .ctable td.c-name { min-width: 150px; }
   .ctable td.c-segment { max-width: 120px; }
   .ctable th button, .ctable td { padding-left: 10px; padding-right: 10px; }
-  .ctable .who .nowa { font-size: 0; gap: 0; }
-  .ctable .who .nowa .i { width: 15px; height: 15px; }
 }
 .ctable .unit { display: none; }
 .ctable tr.closed { opacity: .6; }
@@ -514,7 +528,7 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
   .ctable tr.idle td.c-open { display: none; }
   .ctable .unit { display: inline; }
 }
-.state { font-size: 12px; font-weight: 650; padding: 2px 8px; border-radius: 99px; }
+.state { font-size: 12px; font-weight: 650; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
 .state.Ativo { color: var(--s-done); background: var(--s-done-bg); }
 .state.Pausado { color: var(--s-waiting); background: var(--s-waiting-bg); }
 .state.Encerrado { color: var(--s-cancelled); background: var(--s-cancelled-bg); }
@@ -716,6 +730,7 @@ aside .kv { grid-template-columns: 88px 1fr; }
 
 /* ---- campanhas (decision 8): the period picker, the per-client list, one campaign -------- */
 .period { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 6px; }
+.period-pick { display: none; width: auto; min-height: 36px; padding: 6px 32px 6px 10px; font-size: 14px; }
 .period-custom { display: flex; align-items: center; gap: 8px; }
 .period-custom .input { width: auto; }
 .period-dates { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
@@ -760,10 +775,10 @@ aside .kv { grid-template-columns: 88px 1fr; }
 .krow.skipped .kname, .krow.skipped .km { opacity: .55; }
 .krow .kact { text-align: right; white-space: nowrap; }
 /* Campanhas' two views, as tabs above the period */
-.ctabs { display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 14px; border-radius: 12px; background: var(--line-2); }
-.ctabs a { padding: 6px 14px; border-radius: 9px; font-size: 14px; font-weight: 650; color: var(--muted); }
-.ctabs a:hover { color: var(--ink); }
-.ctabs a.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+.ctabs { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin-bottom: 14px; border-radius: 12px; background: var(--line-2); }
+.ctabs a, .ctabs button { padding: 6px 14px; border-radius: 9px; font-size: 14px; font-weight: 650; color: var(--muted); border: 0; background: none; cursor: pointer; }
+.ctabs a:hover, .ctabs button:hover { color: var(--ink); }
+.ctabs a.on, .ctabs button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
 /* Visão geral: one row per client, the ones that need a look first */
 #campkinds { flex-wrap: wrap; gap: 8px 20px; }
 .otools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 0 0 14px; }
@@ -856,6 +871,17 @@ aside .kv { grid-template-columns: 88px 1fr; }
 .clientbox .kcard a.row:hover b { color: var(--accent); }
 .clientbox .kcard .state { font-size: 11px; }
 .clientbox .balances .row b span { display: block; font-weight: 400; }
+/* laptop widths beside the 240px sidebar: drop the widest secondary column, as .ctable does */
+@media (min-width: 900px) and (max-width: 1179px) {
+  .krow { grid-template-columns: minmax(0, 2fr) repeat(5, minmax(0, 1fr)); gap: 8px 10px; }
+  .krow .km-budget { display: none; }
+  .orow { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .8fr); gap: 8px 10px; }
+  .orow .om-trend { display: none; }
+}
+@media (max-width: 600px) {
+  .period .seg { display: none; }
+  .period-pick { display: block; }
+}
 @media (max-width: 899px) {
   /* the phone: name across the top, the numbers as small tiles with their labels */
   .krow { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row; gap: 8px 10px; padding: 12px 0; }

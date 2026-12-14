@@ -25,6 +25,13 @@ async function viewDash() {
     : mine.length ? `${mine.length} ${mine.length === 1 ? "pedido espera" : "pedidos esperam"} uma resposta sua.`
     : open.length ? "Nada atrasado. Bom ritmo!" : "Nenhum pedido em aberto.";
   const stat = (n, t, href, c, hot) => `<a class="stat ${hot ? "hot" : ""}" href="${href}" style="--c:${c}"><div class="n">${n}</div><div class="t">${t}</div></a>`;
+  // Screens that sit outside the 5-slot phone tab bar stay one tap from Painel on phones
+  const quick = [
+    metaVisible() || finVisible() ? ["#/quadro", "board", "Quadro"] : null,
+    finVisible() && metaVisible() ? ["#/financeiro", "money", "Financeiro"] : null,
+    pubVisible() ? ["#/publicacoes", "send", "Publicações"] : null,
+    ["#/configuracoes", "gear", "Configurações"],
+  ].filter(Boolean);
   app.innerHTML = `<div>
     <div class="hello"><h1>${hello}, <em>${esc(firstName(ME.name))}</em></h1><p>${esc(today[0].toUpperCase() + today.slice(1))} · ${esc(summary)}</p></div>
     <div class="stats">
@@ -34,9 +41,10 @@ async function viewDash() {
       ${stat(done.length, "Concluídos em 30 dias", "#/pedidos?f=done", "var(--s-done)")}
       ${stat(active, "Clientes ativos", "#/clientes", "var(--warm)")}
     </div>
+    <nav class="quicklinks" aria-label="Outras telas">${quick.map(([h, i, t]) => `<a class="btn" href="${h}">${icon(i)}${t}</a>`).join("")}</nav>
     <div class="dash">
       <section class="panel">
-        <div class="panel-head"><h2>Para fazer agora</h2><div class="row-gap">${pubVisible() ? `<a class="btn ghost small" href="#/publicacoes">${icon("send")}Publicações</a>` : ""}${finVisible() && metaVisible() ? `<a class="btn ghost small" href="#/financeiro">${icon("money")}Financeiro</a>` : ""}<a class="btn ghost small" href="#/quadro">Ver quadro</a></div></div>
+        <div class="panel-head"><h2>Para fazer agora</h2><a class="btn ghost small" href="#/quadro">Ver quadro</a></div>
         ${attention.length ? `<div class="rcards">${attention.map((r) => rcard(r)).join("")}</div>`
           : `<div class="empty"><span class="big">🎉</span>Nada na fila. Hora de um café.</div>`}
       </section>
@@ -67,7 +75,7 @@ async function viewBoard() {
   const cols = ["todo", "doing", "waiting", "done", ...(showCancelled ? ["cancelled"] : [])];
   const inCol = (s) => reqs.filter((r) => r.status === s && (s !== "done" || (r.done_on || "") >= since)).sort(sortOpen);
   app.innerHTML = `<div>
-    <div class="head"><div><h1>Quadro</h1><p>Arraste um cartão para mudar o status.</p></div>
+    <div class="head"><div><h1>Quadro</h1><p><span class="board-hint-drag">Arraste um cartão para mudar o status.</span><span class="board-hint-touch">Toque em um cartão para ver ou mudar o status.</span></p></div>
       <div class="actions"><label class="toggle"><input type="checkbox" id="showc" ${showCancelled ? "checked" : ""}>Cancelados</label></div></div>
     <div class="board-wrap"><div class="board ${showCancelled ? "with-cancelled" : ""}" style="--cols:${cols.length}">
       ${cols.map((s) => {
@@ -118,13 +126,12 @@ async function viewBoard() {
 function askMissing(r) {
   return new Promise((resolve) => {
     const m = $("#modal");
-    m.innerHTML = `<div class="panel"><h2>O que falta?</h2>
+    const close = openModal(`<div class="panel"><h2>O que falta?</h2>
       <p class="muted small" style="margin:-8px 0 14px">${esc(r.created_by_name ? `${firstName(r.created_by_name)} vai ver isto no pedido #${r.id}.` : `Fica anotado no pedido #${r.id}.`)}</p>
-      <textarea class="input" id="missing" placeholder="Ex.: falta a liberação da conta de anúncios">${esc(r.missing)}</textarea>
-      <div class="actions"><button class="btn ghost" data-a="cancel">Cancelar</button><button class="btn primary" data-a="ok">Mover</button></div></div>`;
-    m.hidden = false;
+      <textarea class="input" id="missing" aria-label="O que falta" placeholder="Ex.: falta a liberação da conta de anúncios">${esc(r.missing)}</textarea>
+      <div class="actions"><button class="btn ghost" data-a="cancel">Cancelar</button><button class="btn primary" data-a="ok">Mover</button></div></div>`);
     $("#missing").focus();
-    const done = (v) => { m.hidden = true; m.innerHTML = ""; resolve(v); };
+    const done = (v) => { close(); resolve(v); };
     m.onclick = (e) => {
       if (e.target === m || e.target.dataset.a === "cancel") done(null);
       if (e.target.dataset.a === "ok") done($("#missing").value);
@@ -144,6 +151,8 @@ async function viewList(query) {
   let q = query.get("q") || "";
   let client = query.get("c") || "";
   const clients = [...new Map(reqs.map((r) => [r.client, r.client_name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const matchStatus = (r, key) => key === "all" || (key === "open" && isOpen(r)) || (key === "late" && isLate(r)) || r.status === key;
+  const fcount = (key) => reqs.filter((r) => matchStatus(r, key) && (!client || String(r.client) === client)).length;
   app.innerHTML = `<div>
     <div class="head"><div><h1>Pedidos</h1><p>Tudo o que foi pedido, do mais urgente ao menos.</p></div>
       <div class="actions"><a class="btn primary" href="#/novo">${icon("plus")}Novo pedido</a></div></div>
@@ -151,12 +160,13 @@ async function viewList(query) {
       <div class="search">${icon("search")}<input class="input" id="q" placeholder="Buscar cliente, tipo, texto…" value="${esc(q)}"></div>
       <select class="input" id="cl"><option value="">Todos os clientes</option>${clients.map(([id, n]) => `<option value="${id}" ${String(id) === client ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
     </div>
-    <div class="seg" id="filters" style="margin-bottom:16px">${FILTERS.map(([k, t]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${t}</button>`).join("")}</div>
+    <div class="seg" id="filters" style="margin-bottom:16px">${FILTERS.map(([k, t]) => `<button type="button" data-f="${k}" class="${k === f ? "on" : ""}">${t} <span class="n">${fcount(k)}</span></button>`).join("")}</div>
     <div id="rows"></div></div>`;
   const draw = () => {
+    $$("#filters button").forEach((b) => { $("span.n", b).textContent = fcount(b.dataset.f); });
     const needle = q.trim().toLowerCase();
     let rows = reqs.filter((r) =>
-      (f === "all" || (f === "open" && isOpen(r)) || (f === "late" && isLate(r)) || r.status === f) &&
+      matchStatus(r, f) &&
       (!client || String(r.client) === client) &&
       (!needle || [r.client_name, r.kind, r.what, r.goal, r.missing, `#${r.id}`].join(" ").toLowerCase().includes(needle)));
     rows = ["done", "cancelled", "all"].includes(f) ? rows.sort((a, b) => b.id - a.id) : rows.sort(sortOpen);
@@ -552,18 +562,18 @@ async function viewNew(_q, clientId) {
     <div class="head"><div><h1>Novo pedido</h1><p>O que precisa ser feito, para quem e até quando.</p></div></div>
     <form id="f" class="panel" autocomplete="off">
       <div class="form-grid">
-        <div class="field wide"><label>Cliente</label>
-          <div style="display:flex;gap:8px"><select class="input" name="client" required><option value="">Escolha…</option>${opts(clientId)}</select>
+        <div class="field wide"><label for="r-client">Cliente</label>
+          <div style="display:flex;gap:8px"><select class="input" id="r-client" name="client" required><option value="">Escolha…</option>${opts(clientId)}</select>
           <button type="button" class="btn" id="newclient">${icon("plus")}Novo</button></div></div>
         <div class="field wide"><label>Tipo de pedido</label>${seg("kind", o.kind, o.kind[0])}</div>
-        <div class="field wide"><label>O que precisa ser feito</label><textarea class="input" name="what" required placeholder="Ex.: campanha de limpeza de pele com 20% de desconto em novembro"></textarea></div>
-        <div class="field"><label>Objetivo</label><select class="input" name="goal">${selectOpts(o.goal, "")}</select></div>
-        <div class="field"><label>Região</label><input class="input" name="region" placeholder="Ex.: raio de 8 km da clínica"></div>
-        <div class="field wide"><label>Público-alvo</label><input class="input" name="audience" placeholder="Ex.: mulheres de 25 a 50 anos, interesse em estética"></div>
-        <div class="field"><label>Verba</label><div class="money"><span>R$</span><input class="input" name="budget" inputmode="decimal" placeholder="0"></div></div>
+        <div class="field wide"><label for="r-what">O que precisa ser feito</label><textarea class="input" id="r-what" name="what" required placeholder="Ex.: campanha de limpeza de pele com 20% de desconto em novembro"></textarea></div>
+        <div class="field"><label for="r-goal">Objetivo</label><select class="input" id="r-goal" name="goal">${selectOpts(o.goal, "")}</select></div>
+        <div class="field"><label for="r-region">Região</label><input class="input" id="r-region" name="region" placeholder="Ex.: raio de 8 km da clínica"></div>
+        <div class="field wide"><label for="r-audience">Público-alvo</label><input class="input" id="r-audience" name="audience" placeholder="Ex.: mulheres de 25 a 50 anos, interesse em estética"></div>
+        <div class="field"><label for="r-budget">Verba</label><div class="money"><span>R$</span><input class="input" id="r-budget" name="budget" inputmode="decimal" placeholder="0"></div></div>
         <div class="field"><label>Saldo na conta</label>${seg("balance", o.balance, "")}</div>
-        <div class="field wide"><label>Link dos criativos</label><input class="input" name="creatives_url" placeholder="https://drive.google.com/…"></div>
-        <div class="field"><label>Prazo</label><input class="input" type="date" name="due">
+        <div class="field wide"><label for="r-creatives">Link dos criativos</label><input class="input" id="r-creatives" name="creatives_url" placeholder="https://drive.google.com/…"></div>
+        <div class="field"><label for="r-due">Prazo</label><input class="input" id="r-due" type="date" name="due">
           <div class="seg" id="quickdue" style="margin-top:4px">${[["Hoje", 0], ["Amanhã", 1], ["+3 dias", 3], ["+1 semana", 7]].map(([l, n]) => `<button type="button" class="chip" data-d="${addDays(t, n)}">${l}</button>`).join("")}</div></div>
         <div class="field"><label>Prioridade</label>${seg("priority", o.priority, "Média")}</div>
       </div>
@@ -608,14 +618,13 @@ async function viewNew(_q, clientId) {
 function quickClient() {
   return new Promise((resolve) => {
     const m = $("#modal");
-    m.innerHTML = `<form class="panel" id="qc"><h2>Novo cliente</h2>
-      <div class="field"><label>Nome</label><input class="input" name="name" required placeholder="Ex.: Clínica Bem Estar"></div>
-      <div class="field mt"><label>Segmento</label><select class="input" name="segment">${selectOpts(BOOT.options.segment, "")}</select></div>
+    const close = openModal(`<form class="panel" id="qc"><h2>Novo cliente</h2>
+      <div class="field"><label for="qc-name">Nome</label><input class="input" id="qc-name" name="name" required placeholder="Ex.: Clínica Bem Estar"></div>
+      <div class="field mt"><label for="qc-seg">Segmento</label><select class="input" id="qc-seg" name="segment">${selectOpts(BOOT.options.segment, "")}</select></div>
       <p class="muted small">Os outros dados (contato, Instagram, conta de anúncios) dá para completar depois na página do cliente.</p>
-      <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Cancelar</button><button class="btn primary">Criar cliente</button></div></form>`;
-    m.hidden = false;
+      <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Cancelar</button><button class="btn primary">Criar cliente</button></div></form>`);
     $("#qc").name.focus();
-    const done = (v) => { m.hidden = true; m.innerHTML = ""; resolve(v); };
+    const done = (v) => { close(); resolve(v); };
     m.onclick = (e) => { if (e.target === m || e.target.dataset.a === "cancel") done(null); };
     $("#qc").addEventListener("submit", async (e) => {
       e.preventDefault();

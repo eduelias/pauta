@@ -684,7 +684,15 @@ def test_phone_tab_and_tiles(live, device, meta):
     expect(page.locator(".krow[data-id] .km-results .ksub").first).to_be_visible()
     expect(page.locator(".krow.khead").first).to_be_hidden()
     expect(page.locator("#pdates")).to_be_visible()
-    expect(page.locator(".seg button.on")).to_have_text("Últimos 30 dias")
+    expect(page.locator("#period .seg button.on")).to_have_text("Últimos 30 dias")
+    # phone period picker uses the compact select instead of wrapping 7 pills
+    expect(page.locator("#ppick")).to_be_visible()
+    expect(page.locator("#period .seg")).to_be_hidden()
+    page.locator("#ppick").select_option("last_7")
+    expect(page).to_have_url(re.compile(r"#/campanhas\?p=last_7$"))
+    # client hero surfaces the all-campaigns report link when Meta is on
+    page.goto(f"{base}/#/cliente/1")
+    expect(page.locator("#clientreport")).to_have_attribute("href", "#/relatorio/cliente/1")
 
 
 def test_report_for_the_client_and_share_on_whatsapp(synced):

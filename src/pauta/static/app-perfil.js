@@ -36,10 +36,10 @@ async function viewProfile() {
       <div class="member">${avatar(ME.name, "lg round", ME.avatar)}<div class="who"><b>${esc(ME.name)}${ME.is_admin ? ` <span class="tag accent">${icon("shield")}Admin</span>` : ""}</b>
         <span>${ME.auth ? "Entra com passkey: Face ID, digital ou PIN do aparelho." : "Modo local, sem contas."}</span></div></div>
       ${ME.auth ? `<div class="form-grid mt">
-        <div class="field"><label>Seu nome</label><input class="input" id="myname" autocomplete="name" value="${esc(ME.name)}"></div>
-        <div class="field"><label>WhatsApp <span class="muted">(opcional)</span></label><input class="input" id="mywa" inputmode="tel" autocomplete="tel" placeholder="+55 11 90000-0000" value="${esc(ME.whatsapp || "")}">
+        <div class="field"><label for="myname">Seu nome</label><input class="input" id="myname" autocomplete="name" value="${esc(ME.name)}"></div>
+        <div class="field"><label for="mywa">WhatsApp <span class="muted">(opcional)</span></label><input class="input" id="mywa" inputmode="tel" autocomplete="tel" placeholder="+55 11 90000-0000" value="${esc(ME.whatsapp || "")}">
           <span class="muted small">Só você vê o número; ele não aparece para o time.</span></div>
-        <div class="field wide"><label>E-mail <span class="muted">(opcional)</span></label><input class="input" id="myemail" type="email" inputmode="email" autocomplete="email" placeholder="voce@exemplo.com" value="${esc(ME.email || "")}">
+        <div class="field wide"><label for="myemail">E-mail <span class="muted">(opcional)</span></label><input class="input" id="myemail" type="email" inputmode="email" autocomplete="email" placeholder="voce@exemplo.com" value="${esc(ME.email || "")}">
           <span class="muted small">Só para mostrar sua foto do <a href="https://gravatar.com" target="_blank" rel="noopener">Gravatar</a>. O endereço não aparece para o time, mas quem já souber seu e-mail consegue confirmar que é ele.</span></div>
         <div class="field wide"><label for="mystart">Tela inicial</label><select class="input" id="mystart">${startOptions()}</select>
           <span class="muted small">A tela que abre quando você entra na Pauta, neste e nos outros aparelhos. Um link para um pedido continua abrindo o pedido, e o Painel segue no menu.</span></div>

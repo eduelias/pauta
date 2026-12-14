@@ -68,6 +68,7 @@ function periodPicker(st) {
   const t = todayISO();
   return `<div class="period" id="period">
     <div class="seg">${PERIODS.map(([k, label]) => `<button type="button" data-p="${k}" class="${k === st.p ? "on" : ""}">${label}</button>`).join("")}</div>
+    <select class="input period-pick" id="ppick" aria-label="Período">${PERIODS.map(([k, label]) => `<option value="${k}"${k === st.p ? " selected" : ""}>${label}</option>`).join("")}</select>
     <div class="period-custom" ${st.p === "custom" ? "" : "hidden"}><input class="input" type="date" id="psince" aria-label="Início" value="${since}" max="${t}"><span class="muted">até</span><input class="input" type="date" id="puntil" aria-label="Fim" value="${until}" max="${t}"></div>
     <div class="period-dates"><b id="pdates">${esc(periodLabel(since, until))}</b>${until >= t ? `<span class="tag" id="ptoday" title="os números de hoje ainda mudam">hoje incluso</span>` : ""}</div>
   </div>`;
@@ -80,16 +81,18 @@ function bindPeriod(st, onChange) {
   const change = () => Promise.resolve(onChange()).catch((e) => {
     Object.assign(st, { p: drawn.p, since: drawn.since, until: drawn.until });
     [$("#psince").value, $("#puntil").value] = drawn.dates;
+    if ($("#ppick")) $("#ppick").value = drawn.p;
     toast(e.message, true);
   });
-  $("#period .seg").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-p]");
-    if (!b || b.dataset.p === st.p) return;
+  const pick = (next) => {
+    if (!next || next === st.p) return;
     const [since, until] = periodDates(st.p, st);  // Personalizado starts from the range shown
-    st.p = b.dataset.p;
+    st.p = next;
     if (st.p === "custom") { st.since = since; st.until = until; }
     change();
-  });
+  };
+  $("#period .seg").addEventListener("click", (e) => pick(e.target.closest("[data-p]")?.dataset.p));
+  $("#ppick")?.addEventListener("change", (e) => pick(e.target.value));
   const custom = () => {
     const a = $("#psince").value, b = $("#puntil").value;
     if (!isISO(a) || !isISO(b)) return;
@@ -462,7 +465,7 @@ async function viewOverview(query) {
   const segments = [...new Set(doc.clients.map((c) => c.segment).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
   if (!segments.includes(ovState.segment)) ovState.segment = "";
   const n = doc.clients.length;
-  const head = `<div class="orow ohead" aria-hidden="true"><div class="oname">Cliente</div>${["Valor gasto", "Cliques no link", "Resultados", "Contra o período anterior", "Tendência, 14 dias", "Saldo", "Visto"].map((l) => `<div class="om">${l}</div>`).join("")}</div>`;
+  const head = `<div class="orow ohead" aria-hidden="true"><div class="oname">Cliente</div>${[["spend", "Valor gasto"], ["clicks", "Cliques no link"], ["results", "Resultados"], ["change", "Contra o período anterior"], ["trend", "Tendência, 14 dias"], ["balance", "Saldo"], ["seen", "Visto"]].map(([k, l]) => `<div class="om om-${k}">${l}</div>`).join("")}</div>`;
   app.innerHTML = `<div>
     <div class="head"><div><h1>Campanhas</h1><p id="ovsummary">${n} ${n === 1 ? "cliente" : "clientes"} com campanhas acompanhadas${doc.flagged ? `, <b>${doc.flagged} ${doc.flagged === 1 ? "pede" : "pedem"} atenção</b>` : n ? ", nenhum alerta" : ""}.</p></div></div>
     ${campTabs(st, "/geral")}
@@ -556,8 +559,8 @@ async function viewCampaigns(query) {
         <div class="kname"><a href="#/campanha/${k.id}"><b>${esc(k.name)}</b></a>${stateTag(k)}${sinceTag(k)}</div>
         ${metricCells(k, false, doc.reach_pending)}
         ${ME.is_admin ? `<div class="kact">${k.state === "skipped"
-          ? `<button class="btn small" data-follow="${k.id}" data-name="${esc(k.name)}">${icon("check")}Acompanhar</button>`
-          : `<button class="btn ghost small" data-skip="${k.id}" data-name="${esc(k.name)}" title="Tirar da lista; a Meta não é alterada">Não acompanhar</button>`}</div>` : ""}
+          ? `<button class="btn icon-only small" data-follow="${k.id}" data-name="${esc(k.name)}" title="Voltar a acompanhar" aria-label="Acompanhar">${icon("eye")}</button>`
+          : `<button class="btn ghost icon-only small" data-skip="${k.id}" data-name="${esc(k.name)}" title="Não acompanhar (tira da lista; a Meta não muda)" aria-label="Não acompanhar">${icon("eye_off")}</button>`}</div>` : ""}
       </div>`).join("")}
     </div></section>`;
   const empty = `<div class="panel empty"><span class="big">📣</span>Nenhuma campanha ativa nas contas vinculadas.${ME.is_admin ? ` Vincule contas em <a href="#/configuracoes">Configurações → Meta</a>.` : ""}</div>`;
@@ -651,12 +654,10 @@ async function offerCampaignLink(r, onLinked) {
   const candidates = (doc.clients[0]?.campaigns || []).filter((k) => !k.request && k.state !== "skipped" && k.started && k.started >= floor);
   if (!candidates.length) return;
   const m = $("#modal");
-  m.innerHTML = `<form class="panel" id="linkcamp"><h2>Qual campanha o pedido #${r.id} criou?</h2>
+  const close = openModal(`<form class="panel" id="linkcamp"><h2>Qual campanha o pedido #${r.id} criou?</h2>
     <p class="muted small" style="margin:-8px 0 14px">Campanhas de <b>${esc(r.client_name || "")}</b> que começaram nos últimos ${LINK_DAYS_BACK} dias e ainda não têm pedido. A campanha passa a mostrar "Pedido #${r.id}".</p>
-    <div class="field"><label>Campanha</label><select class="input" name="campaign"><option value="">Nenhuma</option>${candidates.map((k) => `<option value="${k.id}">${esc(k.name)} · ativa desde ${esc(shortDay(k.started))}</option>`).join("")}</select></div>
-    <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Agora não</button><button class="btn primary" data-a="ok">Vincular</button></div></form>`;
-  m.hidden = false;
-  const close = () => { m.hidden = true; m.innerHTML = ""; };
+    <div class="field"><label for="link-camp">Campanha</label><select class="input" id="link-camp" name="campaign"><option value="">Nenhuma</option>${candidates.map((k) => `<option value="${k.id}">${esc(k.name)} · ativa desde ${esc(shortDay(k.started))}</option>`).join("")}</select></div>
+    <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Agora não</button><button class="btn primary" data-a="ok">Vincular</button></div></form>`);
   const f = $("#linkcamp");
   f.campaign.focus();
   m.onclick = (e) => { if (e.target === m || e.target.dataset.a === "cancel") close(); };

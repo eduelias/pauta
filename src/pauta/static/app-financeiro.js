@@ -103,17 +103,15 @@ async function viewFinance() {
 // Registrar pagamento: the date defaults to today and the amount to the client's fee
 function payModal(c, amount, cur, done) {
   const m = $("#modal");
-  m.innerHTML = `<form class="panel" id="payf"><h2>Pagamento de ${esc(c.name)}</h2>
+  const close = openModal(`<form class="panel" id="payf"><h2>Pagamento de ${esc(c.name)}</h2>
     <div class="form-grid">
-      <div class="field"><label>Data</label><input class="input" type="date" name="paid_on" required value="${todayISO()}" max="${todayISO()}"></div>
-      <div class="field"><label>Valor (${esc(cur)})</label><input class="input" name="amount" inputmode="decimal" required value="${esc(String(amount ?? ""))}"></div>
-      <div class="field"><label>Forma</label><select class="input" name="method">${PAY_METHODS.map((v) => `<option>${v}</option>`).join("")}</select></div>
-      <div class="field"><label>Observação <span class="muted">(opcional)</span></label><input class="input" name="note" maxlength="200"></div>
+      <div class="field"><label for="pay-on">Data</label><input class="input" id="pay-on" type="date" name="paid_on" required value="${todayISO()}" max="${todayISO()}"></div>
+      <div class="field"><label for="pay-amount">Valor (${esc(cur)})</label><input class="input" id="pay-amount" name="amount" inputmode="decimal" required value="${esc(String(amount ?? ""))}"></div>
+      <div class="field"><label for="pay-method">Forma</label><select class="input" id="pay-method" name="method">${PAY_METHODS.map((v) => `<option>${v}</option>`).join("")}</select></div>
+      <div class="field"><label for="pay-note">Observação <span class="muted">(opcional)</span></label><input class="input" id="pay-note" name="note" maxlength="200"></div>
     </div>
-    <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Cancelar</button><button class="btn primary">${icon("check")}Registrar</button></div></form>`;
-  m.hidden = false;
+    <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Cancelar</button><button class="btn primary">${icon("check")}Registrar</button></div></form>`);
   const f = $("#payf");
-  const close = () => { m.hidden = true; m.innerHTML = ""; };
   m.onclick = (e) => { if (e.target === m || e.target.dataset.a === "cancel") close(); };
   f.amount.focus();
   f.amount.select();

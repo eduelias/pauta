@@ -83,6 +83,8 @@ def test_sections_in_order_for_an_admin(people):
     expect(time_panel.get_by_role("heading", name="Convidar alguém")).to_be_visible()
     expect(time_panel.locator("#invite")).to_be_visible()
     expect(admin.get_by_role("button", name="Exportar dados")).to_be_visible()
+    jump = admin.locator("#settingsjump button")
+    expect(jump).to_have_text(["Time", "Financeiro", "Listas", "Arquivos"])
 
 
 def test_a_member_sees_the_team_and_nothing_to_administer(people):
@@ -93,5 +95,13 @@ def test_a_member_sees_the_team_and_nothing_to_administer(people):
     assert headings == ["Time"]
     expect(member.locator("#toprofile")).to_be_visible()
     expect(member.locator(".member", has_text="Renato Lima")).to_be_visible()
-    for missing in ("#invite", "#drive", "#finsettings", "#lists", "#export", "[data-m]"):
+    for missing in (
+        "#invite",
+        "#drive",
+        "#finsettings",
+        "#lists",
+        "#export",
+        "[data-m]",
+        "#settingsjump",
+    ):
         expect(member.locator(missing)).to_have_count(0)

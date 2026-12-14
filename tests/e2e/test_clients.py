@@ -154,7 +154,12 @@ def test_whatsapp_is_asked_right_under_the_name_and_missing_ones_are_marked(admi
     page.goto(f"{base}/#/clientes")
     cards = page.locator(".ccard")
     expect(cards).to_have_count(2)
-    expect(cards.filter(has_text="Sem Zap").locator(".nowa")).to_have_text("sem WhatsApp")
+    expect(cards.filter(has_text="Sem Zap").locator(".nowa")).to_have_attribute(
+        "aria-label", "Sem WhatsApp"
+    )
+    expect(cards.filter(has_text="Sem Zap").locator(".nowa")).to_have_attribute(
+        "title", re.compile("Sem WhatsApp")
+    )
     expect(cards.filter(has_text="Com Zap").locator(".nowa")).to_have_count(0)
     # the form: the WhatsApp field is the second one, right after the name, with the hint
     page.goto(f"{base}/#/cliente/{without['id']}")
@@ -330,7 +335,7 @@ def test_clients_as_a_list(admin):
     expect(line.locator("td.c-name a")).to_have_attribute("href", f"#/cliente/{oficina['id']}")
     bare = lines.filter(has_text=OTICA)  # nothing to show but the name and the state
     expect(bare.locator("td:not(.c-name)")).to_have_text(["—", "Ativo", "0", "0", "—", "—"])
-    expect(bare.locator("td.c-name .nowa")).to_have_text("sem WhatsApp")
+    expect(bare.locator("td.c-name .nowa")).to_have_attribute("aria-label", "Sem WhatsApp")
     expect(lines.locator(".nowa")).to_have_count(1)
     expect(lines.filter(has_text=ARMAZEM)).to_have_class(re.compile(r"\bclosed\b"))
 
@@ -422,3 +427,30 @@ def test_the_list_on_a_phone(live, device):
     assert not wide, "the clients screen scrolls sideways on a phone"
     line.click()
     expect(page).to_have_url(re.compile(r"#/cliente/\d+$"))
+
+
+def test_client_history_is_capped_and_modal_is_accessible(admin):
+    """Long client history shows the latest 5 with a Ver todos button; modals expose dialog role
+    and restore focus to the button that opened them."""
+    base, store, page = admin
+    c = store.save_client({"name": "Clínica Viva"})
+    for i in range(7):
+        r = store.create_request({"client": c["id"], "what": f"Campanha {i + 1}"}, None)
+        store.update_request(r["id"], {"status": "done"}, None)
+    page.goto(f"{base}/#/cliente/{c['id']}")
+    expect(page.locator("#chistoryrows .rcard")).to_have_count(5)
+    more = page.locator("#chistorymore")
+    expect(more).to_have_text("Ver todos (7)")
+    more.click()
+    expect(page.locator("#chistoryrows .rcard")).to_have_count(7)
+    expect(more).to_have_count(0)
+
+    trigger = page.locator("#lifecycle")
+    trigger.focus()
+    trigger.click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_have_attribute("aria-modal", "true")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    expect(trigger).to_be_focused()
