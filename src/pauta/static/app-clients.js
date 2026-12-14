@@ -44,14 +44,16 @@ function clientPrefs() {
   return { view: saved.view === "list" ? "list" : "cards", sort, dir: [1, -1].includes(saved.dir) ? saved.dir : CLIENT_SORTS[sort][1] };
 }
 
-const NOWA = () => `<span class="nowa" title="Sem WhatsApp cadastrado: o relatório não abre a conversa">${icon("wa")}sem WhatsApp</span>`;
+const NOWA = () => `<span class="nowa" title="Sem WhatsApp cadastrado: o relatório não abre a conversa" aria-label="Sem WhatsApp">${icon("wa_off")}</span>`;
 
 function clientCards(list) {
   return `<div class="cgrid">${list.map((c) => `<a class="ccard ${c.state === "Encerrado" ? "closed" : ""}" href="#/cliente/${c.id}">
       <div class="top">${avatar(c.name, "md")}<div style="min-width:0"><b>${esc(c.name)}</b><span>${esc(c.segment || "Sem segmento")}${c.instagram ? ` · ${esc(c.instagram)}` : ""}</span></div></div>
       <div class="foot"><span class="state ${esc(c.state)}">${esc(clientStateLabel(c.state))}</span>${c.whatsapp ? "" : NOWA()}
-        ${c.open_requests ? `<span class="open">${c.open_requests} em aberto</span>` : `<span>${c.total_requests} pedido${c.total_requests === 1 ? "" : "s"}</span>`}
-        ${c.last_request ? `<span style="margin-left:auto">${esc(ago(c.last_request))}</span>` : ""}</div></a>`).join("")}</div>`;
+        ${c.open_requests
+          ? `<span class="open" title="${c.open_requests} ${c.open_requests === 1 ? "pedido em aberto" : "pedidos em aberto"}" aria-label="${c.open_requests} em aberto">${icon("list")}${c.open_requests}</span>`
+          : `<span class="cmeta" title="${c.total_requests} ${c.total_requests === 1 ? "pedido no total" : "pedidos no total"}" aria-label="${c.total_requests} pedidos">${icon("check")}${c.total_requests}</span>`}
+        ${c.last_request ? `<span class="faint" style="margin-left:auto" title="Último pedido: ${esc(ago(c.last_request))}">${esc(ago(c.last_request))}</span>` : ""}</div></a>`).join("")}</div>`;
 }
 
 // The list: a line per client, a column per thing to order by; a heading orders by its

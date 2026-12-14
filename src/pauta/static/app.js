@@ -244,6 +244,9 @@ const ICONS = {
   trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   ext: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   wa: '<path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21"/><path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1"/>',
+  wa_off: '<path d="M3 21l1.65-3.8a9 9 0 0 1 1.6-10.1M9.5 3.4a9 9 0 0 1 11.1 11.1M17.3 17.3a9 9 0 0 1-9.2 1.9L3 21M2 2l20 20"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  eye_off: '<path d="M10.7 5.1A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.6M6.6 6.6A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/>',
   clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/>',
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
@@ -312,17 +315,18 @@ function statusLabel(r) {
 const statusBadge = (r) => `<span class="status ${r.status}">${esc(statusLabel(r))}</span>`;
 function dueBadge(r) {
   if (!r.due) return "";
-  if (!isOpen(r)) return `<span class="due faint">${icon("cal")}${esc(fmtDate(r.due))}</span>`;
+  const full = fmtDate(r.due);
+  if (!isOpen(r)) return `<span class="due faint" title="Prazo: ${esc(full)}">${icon("cal")}${esc(full)}</span>`;
   const d = daysUntil(r.due);
   let txt, cls = "";
   if (d < 0) { txt = d === -1 ? "1 dia atrasado" : `${-d} dias atrasado`; cls = "late"; }
   else if (d === 0) { txt = "Hoje"; cls = "soon"; }
   else if (d === 1) { txt = "Amanhã"; cls = "soon"; }
   else if (d < 7) txt = fmtDate(r.due, { weekday: "short" });
-  else txt = fmtDate(r.due);
-  return `<span class="due ${cls}">${icon("cal")}${esc(txt)}</span>`;
+  else txt = full;
+  return `<span class="due ${cls}" title="Prazo: ${esc(full)}">${icon("cal")}${esc(txt)}</span>`;
 }
-const prio = (p) => p && p !== "Baixa" ? `<span class="prio ${esc(p)}">${esc(p)}</span>` : "";
+const prio = (p) => p && p !== "Baixa" ? `<span class="prio ${esc(p)}" title="Prioridade ${esc(p.toLowerCase())}">${esc(p)}</span>` : "";
 
 function safeUrl(u) {
   return /^https?:\/\//i.test(u || "") ? u : "";
@@ -368,8 +372,8 @@ function rcard(r, { client = true, drag = false } = {}) {
     ${client && r.kind ? `<div class="row-gap" style="margin-bottom:6px"><span class="tag">${esc(r.kind)}</span></div>` : ""}
     <div class="what">${esc(r.what)}</div>
     ${r.status === "waiting" && r.missing ? `<div class="missing">${esc(r.missing)}</div>` : ""}
-    <div class="meta">${dueBadge(r)}${prio(r.priority)}${r.budget != null ? `<span>${esc(money(r.budget))}</span>` : ""}
-      ${r.comments ? `<span>${icon("msg")} ${r.comments}</span>` : ""}
+    <div class="meta">${dueBadge(r)}${prio(r.priority)}${r.budget != null ? `<span title="Verba">${esc(money(r.budget))}</span>` : ""}
+      ${r.comments ? `<span title="${r.comments} ${r.comments === 1 ? "comentário" : "comentários"}">${icon("msg")} ${r.comments}</span>` : ""}
       ${!client ? statusBadge(r) : ""}</div>
   </a>`;
 }

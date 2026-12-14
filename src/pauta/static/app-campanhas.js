@@ -559,8 +559,8 @@ async function viewCampaigns(query) {
         <div class="kname"><a href="#/campanha/${k.id}"><b>${esc(k.name)}</b></a>${stateTag(k)}${sinceTag(k)}</div>
         ${metricCells(k, false, doc.reach_pending)}
         ${ME.is_admin ? `<div class="kact">${k.state === "skipped"
-          ? `<button class="btn small" data-follow="${k.id}" data-name="${esc(k.name)}">${icon("check")}Acompanhar</button>`
-          : `<button class="btn ghost small" data-skip="${k.id}" data-name="${esc(k.name)}" title="Tirar da lista; a Meta não é alterada">Não acompanhar</button>`}</div>` : ""}
+          ? `<button class="btn icon-only small" data-follow="${k.id}" data-name="${esc(k.name)}" title="Voltar a acompanhar" aria-label="Acompanhar">${icon("eye")}</button>`
+          : `<button class="btn ghost icon-only small" data-skip="${k.id}" data-name="${esc(k.name)}" title="Não acompanhar (tira da lista; a Meta não muda)" aria-label="Não acompanhar">${icon("eye_off")}</button>`}</div>` : ""}
       </div>`).join("")}
     </div></section>`;
   const empty = `<div class="panel empty"><span class="big">📣</span>Nenhuma campanha ativa nas contas vinculadas.${ME.is_admin ? ` Vincule contas em <a href="#/configuracoes">Configurações → Meta</a>.` : ""}</div>`;

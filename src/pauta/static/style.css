@@ -267,6 +267,7 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
   -webkit-box-orient: vertical; overflow: hidden; line-height: 1.42; }
 .rcard .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px;
   font-size: 12.5px; color: var(--muted); }
+.rcard .meta > * { white-space: nowrap; }
 .rcard .missing { margin-top: 8px; font-size: 13px; color: var(--s-waiting); background: var(--s-waiting-bg);
   border-radius: 8px; padding: 6px 9px; }
 
@@ -455,12 +456,16 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
 .ccard .top { display: flex; gap: 12px; align-items: center; min-width: 0; }
 .ccard .top b { display: block; font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ccard .top span { font-size: 13px; color: var(--muted); }
-.ccard .foot { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted);
+.ccard .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--muted);
   border-top: 1px solid var(--line-2); padding-top: 12px; }
+.ccard .foot > * { white-space: nowrap; }
+.ccard .foot .open, .ccard .foot .cmeta { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
 .ccard .foot .open { color: var(--accent); font-weight: 650; }
+.ccard .foot .open .i, .ccard .foot .cmeta .i { width: 14px; height: 14px; }
 .ccard.closed { opacity: .6; }
-/* a client without a WhatsApp number: the report's "Abrir conversa" can't open for it */
-.nowa { display: inline-flex; align-items: center; gap: 4px; color: var(--s-waiting); font-size: 13px; font-weight: 600; }
+/* a client without a WhatsApp number: compact icon badge with tooltip */
+.nowa { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border-radius: 99px; background: var(--s-waiting-bg); color: var(--s-waiting); flex: none; }
 .nowa .i { width: 13px; height: 13px; }
 /* cards or a list, and what to order by: to the right of the search and the states */
 .ctools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
@@ -500,8 +505,6 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
   .ctable td.c-name { min-width: 150px; }
   .ctable td.c-segment { max-width: 120px; }
   .ctable th button, .ctable td { padding-left: 10px; padding-right: 10px; }
-  .ctable .who .nowa { font-size: 0; gap: 0; }
-  .ctable .who .nowa .i { width: 15px; height: 15px; }
 }
 .ctable .unit { display: none; }
 .ctable tr.closed { opacity: .6; }
@@ -525,7 +528,7 @@ a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
   .ctable tr.idle td.c-open { display: none; }
   .ctable .unit { display: inline; }
 }
-.state { font-size: 12px; font-weight: 650; padding: 2px 8px; border-radius: 99px; }
+.state { font-size: 12px; font-weight: 650; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
 .state.Ativo { color: var(--s-done); background: var(--s-done-bg); }
 .state.Pausado { color: var(--s-waiting); background: var(--s-waiting-bg); }
 .state.Encerrado { color: var(--s-cancelled); background: var(--s-cancelled-bg); }
