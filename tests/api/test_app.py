@@ -2,11 +2,10 @@
 
 import hashlib
 import json
-import sqlite3
 import urllib.request
 
 from pauta.auth import Auth
-from pauta.db import RELOAD_EPOCH, Store
+from pauta.db import RELOAD_EPOCH
 from softpasskey import ORIGIN, SoftPasskey, call, join, login, start
 
 
@@ -192,22 +191,7 @@ def test_gravatar(team):
     assert me["avatar"] == ""
 
 
-def test_schema_v1_upgrade(tmp_path):
-    db = sqlite3.connect(tmp_path / "pauta.db")
-    db.executescript(
-        "CREATE TABLE account (id INTEGER PRIMARY KEY, name TEXT NOT NULL, "
-        "handle TEXT NOT NULL UNIQUE, is_admin INTEGER NOT NULL DEFAULT 0, "
-        "disabled INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT (datetime('now')));"
-        "INSERT INTO account(name, handle) VALUES ('Old', 'old');"
-    )
-    db.commit()
-    db.close()
-    store = Store(tmp_path / "pauta.db")
-    assert store.members()[0]["avatar"] == ""
-
-
-def test_open_mode(tmp_path):
-    store = Store(tmp_path / "pauta.db")
+def test_open_mode(store):
     httpd, base = start(store, Auth(store, enabled=False))
     try:
         assert call(f"{base}/api/me")[1]["is_admin"]

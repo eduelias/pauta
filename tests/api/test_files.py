@@ -5,7 +5,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -177,7 +176,7 @@ def test_a_thumbnail_is_fetched_from_onedrive_once(filed, fake, store):
     f = upload(base, 1, "foto.png", b"\x89PNG-bytes", nato)[1]
     status, body, headers = get(f"{base}/api/files/{f['id']}/thumb", nato)
     assert status == 200 and headers["Content-Type"] == "image/png"
-    thumbs = Path(f"{store.path}.thumbs")
+    thumbs = store.paths.thumbs
     kept = next(thumbs.glob(f"{f['id']}.*"))
     assert kept.read_bytes() == body and kept.suffix == ".png"
     fake.down = True  # OneDrive is not asked again
@@ -189,9 +188,11 @@ def test_a_thumbnail_is_fetched_from_onedrive_once(filed, fake, store):
     with urllib.request.urlopen(req) as r:
         assert r.status == 200
     assert not kept.exists()
-    # SQLite hands the deleted file's id to the next upload: it gets its own thumbnail,
-    # never the old picture, even when the old one is still on disk
+    # a deleted file's id given to the next upload (as SQLite did; a restored dump may): it
+    # gets its own thumbnail, never the old picture, even when the old one is still on disk
     kept.write_bytes(b"the old picture")
+    with store.db() as db:
+        db.execute("SELECT setval(pg_get_serial_sequence('file', 'id'), ?, false)", (f["id"],))
     asked = fake.thumb_reads
     g = upload(base, 1, "outra.png", b"\x89PNG-other", nato)[1]
     assert g["id"] == f["id"]
@@ -210,7 +211,7 @@ def until(done, seconds=5.0):
 
 def test_an_upload_fetches_the_thumbnail_before_anyone_asks(filed, fake, store):
     base, nato, _ = filed
-    thumbs = Path(f"{store.path}.thumbs")
+    thumbs = store.paths.thumbs
     upload(base, 1, "briefing.pdf", b"%PDF", nato, ctype="application/pdf")
     fid = upload(base, 1, "foto.png", b"\x89PNG-bytes", nato)[1]["files"][0]["id"]
     assert until(lambda: list(thumbs.glob(f"{fid}.*")))  # nobody asked for it

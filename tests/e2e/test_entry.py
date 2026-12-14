@@ -12,6 +12,8 @@ import re
 import pytest
 from playwright.sync_api import expect
 
+import pg
+
 pytestmark = pytest.mark.e2e
 
 PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
@@ -48,10 +50,7 @@ PHONE_NAV = ["Financeiro", "Pedidos", "Clientes", "Novo", "Painel"]
 def signed_in(request, live, device):
     """An admin with a session cookie, one client and one request, on a laptop or a phone."""
     base, auth, store = live
-    with store.db() as conn:
-        aid = conn.execute(
-            "INSERT INTO account(name, handle, is_admin) VALUES ('Piero Sales', 'h', 1)"
-        ).lastrowid
+    aid = pg.member("Piero Sales", is_admin=1)
     store.save_client({"name": "Açougue Bom de Corte"})
     store.create_request({"client": 1, "what": "Crie uma campanha para leads"}, aid)
     d = device(**PHONE) if request.param == "phone" else device()
@@ -96,7 +95,7 @@ def test_invite_link_then_abrir_a_pauta(signed_in, token):
     base, auth, page, kind = signed_in
     link = {"garbage": "not-a-token"}.get(token) or auth.create_invite()[0]
     if token == "used":  # e.g. his own invite, still in the WhatsApp chat
-        with auth.store.db() as conn:
+        with pg.control() as conn:
             conn.execute("UPDATE invite SET uses = max_uses")
     open_invite(page, base, link)
     page.get_by_role("link", name="Abrir a Pauta").click()

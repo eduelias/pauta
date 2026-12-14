@@ -3,13 +3,14 @@
 import http.client
 import json
 import re
-import sqlite3
 import threading
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlparse
 
+import psycopg
 import pytest
 
+import pg
 from pauta import __version__
 from pauta.auth import Auth
 from pauta.ratelimit import RateLimiter
@@ -43,7 +44,7 @@ def test_health_reports_a_broken_database(site, monkeypatch):
     base, _, store = site
 
     def broken():
-        raise sqlite3.OperationalError("disk I/O error")
+        raise psycopg.OperationalError("disk I/O error")
 
     monkeypatch.setattr(store, "db", broken)
     monkeypatch.setattr(store, "_reload", (0.0, ""))  # the reload mark is due a read as well
@@ -237,3 +238,45 @@ def test_add_device_needs_a_session(site):
     base, _, _ = site
     status, doc, _ = call(f"{base}/api/passkey/register/options", {})
     assert status == 401 and "entre" in doc["error"]
+
+
+# ---- who a request runs as (docs/designs/2026-11-22_tenants-and-sellers.md, Part B) --------
+
+
+def test_an_address_no_team_is_on_gets_nothing(site):
+    base, _, _ = site
+    status, headers, body = raw(base, "GET", "/api/me", headers={"Host": "elsewhere.test"})
+    assert status == 404 and json.loads(body) == {"error": "não encontrado"}
+    assert raw(base, "GET", "/healthz", headers={"Host": "elsewhere.test"})[0] == 200
+    assert raw(base, "GET", "/", headers={"Host": "elsewhere.test"})[0] == 200  # the shell
+
+
+def test_a_members_request_runs_as_the_staff_role_and_a_refusal_is_a_403(team, store, monkeypatch):
+    base, nato, _, _ = team
+
+    def who():
+        with store.db() as db:
+            return [{"name": db.execute("SELECT current_user").fetchone()[0]}]
+
+    monkeypatch.setattr(store, "clients", who)
+    assert call(f"{base}/api/clients", cookie=nato)[1] == [{"name": f"{pg.DBNAME}_t1_staff"}]
+
+    def outside():  # a bug that reaches for another schema: the database says no
+        with store.db() as db:
+            db.execute("SELECT 1 FROM control.account")
+
+    monkeypatch.setattr(store, "clients", outside)
+    assert call(f"{base}/api/clients", cookie=nato)[:2] == (403, {"error": "sem permissão"})
+
+
+def test_an_open_route_runs_as_the_system(site, monkeypatch):
+    base, _, store = site
+    seen = []
+
+    def report_link(token):  # the client's report: nobody signed in
+        with store.db() as db:
+            seen.append(db.execute("SELECT current_user, current_schemas(false)").fetchone())
+
+    monkeypatch.setattr(store, "report_link", report_link)
+    call(f"{base}/api/r/{'x' * 43}")
+    assert seen and seen[0][0] == "pauta_system" and seen[0][1][0] == "t1"

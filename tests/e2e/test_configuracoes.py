@@ -4,6 +4,8 @@ deep links landing on the new one, the sections in order, and what a member sees
 import pytest
 from playwright.sync_api import expect
 
+import pg
+
 pytestmark = pytest.mark.e2e
 
 
@@ -13,11 +15,7 @@ def people(live, device):
     base, auth, store = live
 
     def signed_in(name, admin):
-        with store.db() as conn:
-            aid = conn.execute(
-                "INSERT INTO account(name, handle, is_admin) VALUES (?, ?, ?)",
-                (name, f"h-{name}", int(admin)),
-            ).lastrowid
+        aid = pg.member(name, is_admin=int(admin))
         value = auth.make_cookie(aid, secure=False).split(";")[0].split("=", 1)[1]
         d = device()
         d.context.add_cookies([{"name": "pauta_session", "value": value, "url": base}])

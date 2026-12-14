@@ -1,27 +1,21 @@
 """The `pauta` command: invite, users, backup, demo, onedrive, meta and --version."""
 
-import os
-import sqlite3
-import time
+import subprocess
+from pathlib import Path
 
 import pytest
 
+import pg
 from pauta import __version__, cli, db, obs
 from pauta.auth import Auth
-from pauta.db import Store
+from pauta.paths import Paths
 
 
 @pytest.fixture()
-def state(tmp_path, monkeypatch):
+def state(store, tmp_path, monkeypatch):
+    """Where the CLI keeps its files; its database is the test's (conftest's `store`)."""
     monkeypatch.setenv("PAUTA_STATE_DIR", str(tmp_path / "state"))
     return tmp_path / "state"
-
-
-def test_db_path(monkeypatch, tmp_path):
-    monkeypatch.delenv("PAUTA_STATE_DIR", raising=False)
-    assert str(cli.db_path()) == os.path.join("state", "pauta.db")
-    monkeypatch.setenv("PAUTA_STATE_DIR", str(tmp_path))
-    assert cli.db_path() == tmp_path / "pauta.db"
 
 
 def test_version(capsys):
@@ -36,26 +30,70 @@ def test_a_command_is_required(capsys):
     assert e.value.code == 2
 
 
+def test_migrate_is_repeatable_and_makes_a_tenant_only_once(state, capsys):
+    cli.main(["migrate"])
+    assert capsys.readouterr().out.strip() == f"database {pg.DBNAME} migrated"
+    try:
+        cli.main(["migrate", "--host", "Pauta.Test"])  # tenant 1 is there: only the address
+        assert capsys.readouterr().out.strip() == f"database {pg.DBNAME} migrated"
+        with pg.control() as db:
+            assert db.execute("SELECT tenant FROM tenant_host WHERE host='pauta.test'").fetchone()
+    finally:
+        with pg.control() as db:
+            db.execute("DELETE FROM tenant_host WHERE host='pauta.test'")
+
+
+def test_backup_prunes_usage_and_publishes_only_a_complete_dump(state, store, capsys, monkeypatch):
+    store.add_usage(1, [("2020-01-01 00:00:00", "screen", "painel", "{}")], "")
+    calls = []
+
+    def dump(command, **kwargs):
+        calls.append(command)
+        assert command[0] == "pg_dump" and "--format=custom" in command
+        assert "password" not in " ".join(command)
+        Path(command[command.index("--file") + 1]).write_bytes(b"PGDMP-complete")
+
+    monkeypatch.setattr(subprocess, "run", dump)
+    cli.main(["backup", "--dir", str(state / "bk"), "--copy-to", str(state / "nas")])
+    assert "pruned 1 usage row(s)" in capsys.readouterr().out
+    dumps = list((state / "bk").glob("*.dump"))
+    assert len(dumps) == 1 and dumps[0].read_bytes() == b"PGDMP-complete"
+    assert (state / "nas" / dumps[0].name).read_bytes() == dumps[0].read_bytes()
+    assert dumps[0].stat().st_mode & 0o777 == 0o600
+    assert len(calls) == 1
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM usage").fetchone()[0] == 0
+
+
+def test_failed_dump_leaves_no_fresh_backup(state, monkeypatch):
+    def fail(command, **kwargs):
+        Path(command[command.index("--file") + 1]).write_bytes(b"partial")
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        cli.main(["backup", "--dir", str(state / "bk")])
+    assert list((state / "bk").iterdir()) == []
+
+
 def test_invite_prints_a_working_link(state, capsys):
     cli.main(["invite", "--admin", "--uses", "2", "--base-url", "https://pauta.example/"])
     out = capsys.readouterr()
     link = out.out.strip()
     assert link.startswith("https://pauta.example/#/entrar/") and "admin, 2 use(s)" in out.err
-    info = Auth(Store(state / "pauta.db"), enabled=True).invite_info(link.rsplit("/", 1)[1])
+    info = Auth(cli.open_store(), enabled=True).invite_info(link.rsplit("/", 1)[1])
     assert info["admin"] and info["uses_left"] == 2
 
 
 def test_users(state, capsys):
-    store = Store(state / "pauta.db")
-    with store.db() as conn:
-        conn.execute("INSERT INTO account(name, handle, is_admin) VALUES ('Renato', 'h', 1)")
+    pg.member("Renato", is_admin=1)
     cli.main(["users"])
     line = capsys.readouterr().out
     assert "Renato" in line and "passkeys=0" in line and "admin" in line
 
 
 def test_reload_changes_the_mark_a_running_server_reads(state, capsys, monkeypatch):
-    server = Store(state / "pauta.db")  # the running server's own Store
+    server = cli.open_store()  # the running server's own Store
     assert server.reload_mark() == f"{db.RELOAD_EPOCH}.0"
     cli.main(["reload"])  # another process: it only writes the file
     assert f"reload mark {db.RELOAD_EPOCH}.1" in capsys.readouterr().out
@@ -70,36 +108,9 @@ def test_reload_changes_the_mark_a_running_server_reads(state, capsys, monkeypat
     assert server.reload_mark() == f"{db.RELOAD_EPOCH}.2"
 
 
-def test_backup_writes_copies_and_prunes(state, tmp_path, capsys):
-    Store(state / "pauta.db").save_client({"name": "Kept"})
-    local, nas = tmp_path / "bk", tmp_path / "nas"
-    local.mkdir()
-    stale = local / "pauta-20200101-000000.db"
-    stale.write_bytes(b"old")
-    old = time.time() - 40 * 86400
-    os.utime(stale, (old, old))
-    cli.main(["backup", "--dir", str(local), "--copy-to", str(nas), "--keep-days", "30"])
-    made = sorted(p.name for p in local.glob("pauta-*.db"))
-    assert len(made) == 1 and not stale.exists()
-    assert [p.name for p in nas.glob("pauta-*.db")] == made
-    conn = sqlite3.connect(local / made[0])
-    try:
-        assert conn.execute("SELECT name FROM client").fetchone()[0] == "Kept"
-    finally:
-        conn.close()
-
-
-def test_backup_survives_a_missing_nas(state, tmp_path, capsys):
-    blocker = tmp_path / "not-a-dir"
-    blocker.write_text("x")
-    cli.main(["backup", "--dir", str(tmp_path / "bk"), "--copy-to", str(blocker / "sub")])
-    assert "failed" in capsys.readouterr().err
-    assert len(list((tmp_path / "bk").glob("pauta-*.db"))) == 1
-
-
 def test_demo_fills_once(state, capsys):
     cli.main(["demo"])
-    store = Store(state / "pauta.db")
+    store = cli.open_store()
     assert len(store.clients()) == 5 and len(store.requests()) == 6
     assert {r["status"] for r in store.requests()} == {"todo", "doing", "waiting", "done"}
     with pytest.raises(SystemExit, match="already has clients"):
@@ -166,8 +177,8 @@ def test_meta_sync_and_status(state, fake_meta, monkeypatch, capsys):
 
     with pytest.raises(SystemExit, match="PAUTA_META_APP_ID"):
         cli.main(["meta", "status"])
-    store = Store(state / "pauta.db")
-    secret(store.path)
+    store = cli.open_store()
+    secret(store.paths)
 
     def from_env(path):
         return Meta(path, app_id=APP_ID, config_id=CONFIG_ID, graph=fake_meta.graph)
@@ -177,7 +188,7 @@ def test_meta_sync_and_status(state, fake_meta, monkeypatch, capsys):
         cli.main(["meta", "status"])
     with pytest.raises(SystemExit, match="meta: a Meta não está conectada"):
         cli.main(["meta", "sync"])
-    connect(from_env(store.path), fake_meta)
+    connect(from_env(store.paths), fake_meta)
     clinic = store.save_client({"name": "Clínica"})
     store.sync_meta_accounts([{"id": "111", "name": "Clínica"}, {"id": "222", "name": "P"}])
     store.link_meta_account("111", clinic["id"])
@@ -235,7 +246,7 @@ def test_serve_starts_the_sync_scheduler_when_meta_is_on(state, monkeypatch, cap
     monkeypatch.setenv("PAUTA_META_APP_ID", APP_ID)
     monkeypatch.setenv("PAUTA_META_CONFIG_ID", CONFIG_ID)
     state.mkdir(parents=True, exist_ok=True)
-    secret(state / "pauta.db")
+    secret(Paths(state))
     monkeypatch.setenv("PAUTA_META_SYNC", "off")
     cli.main(["serve"])
     assert started == []

@@ -1,7 +1,7 @@
 # Tenants and sellers: who sees what in Pauta, enforced by the database
 
 *   **Author:** Eduardo Elias Saleh
-*   **Status:** Proposed (drafted and reconciled with its brief on 2026-11-22; stage 0, the trial, was run the same day; decisions 12 to 15 were added on 2026-11-23, and the earlier multi-tenant spec was folded in the same day; Publicações was added on 2026-11-30, when it joined `main`; not reviewed, nothing built)
+*   **Status:** Architecture accepted; implementation in progress. Foundation merged in PR #12; Store/auth/server in PR #13 and importer/state paths in stacked PR #14. Reviewed again on 2026-12-14 against production 1.22.3. Backup, restore and deployment are not ready for cutover; seller product defaults remain proposed.
 *   **Date:** 2026-11-22
 
 Context this draft starts from, and how the day's decisions went:
@@ -10,6 +10,35 @@ Context this draft starts from, and how the day's decisions went:
 --------------------------------------------------------------------------------
 
 ## Overview
+
+### Execution checkpoint — 2026-12-14
+
+The owner opened a three-hour maintenance opportunity and asked to execute the first
+step: refresh this plan and integrate the released code into the Postgres work. This
+does not establish that production writes or background jobs have stopped, or waive
+the import, restore and test-copy gates below. Check the remaining window again before
+any service interruption; if the gates are not met, keep SQLite serving production.
+
+1. Integrate 1.22.3, retaining session-revocation checks, publishing race fixes, the
+   coalesced push worker, finance batching and the report changes. Adapt the regression
+   tests to Postgres rather than dropping behavioral assertions. SQLite-only backup
+   tests retire with that implementation; equivalent failure tests gate `pg_dump`.
+2. Verify an import from a synthetic database made by the actual 1.22.3 release,
+   including keys, tokens and media. Schema version 18 is still the import contract;
+   the older fixture alone is not evidence that the current release migrates correctly.
+3. Before deployment, implement atomic whole-database backups, restore into an empty
+   environment, and importer cleanup on failure of the final database commit. Hard links
+   alone are not a rollback strategy: token replacement separates the two file names.
+4. Rehearse the cutover on dev, including a verified restore, before interrupting
+   production. On 2026-12-14 the owner explicitly replaced the week-long observation
+   period with same-window cutover after successful rehearsal, restore/import checks
+   and CI, provided enough maintenance time remains. Resume sellers only after the
+   Postgres-only release is stable.
+
+Seller decisions are still open: interface label, admin-only Meta linking, briefing
+edits while `todo`, visibility of historical comments, read-only Publicações, and staff
+contact buttons. Add question 5 to the Stage 2 gate. Keep release channels, ORM work and
+adapter removal outside this first implementation step.
 
 Pauta is one team's request queue: someone files a request for a client, and a campaign
 manager works it. Today one process serves one team from one SQLite file, and everyone
@@ -93,7 +122,7 @@ no seller. The **owner** is Du7's owner, who operates Pauta.
     accents among their letters.
 10. **The move to Postgres loses nothing.** Every row of the SQLite file arrives, with
     its id, and the count and a checksum of every table are compared before the service
-    starts on Postgres. There is a tested way back for the first hour.
+    starts on Postgres. There is a tested way back before writes and external jobs resume.
 11. **Both walls are tested as a whole, by a machine.** One test calls every route in the
     route table as seller A with seller B's ids, and as tenant A's staff with tenant B's
     ids. It fails on any answer other than "not found", "not allowed" or an empty list,
@@ -419,7 +448,11 @@ same compose file with `make db`. The inner loop is 5 seconds today and will be 
 by how much is not known until it runs.
 
 **Backups.** `pauta backup` and the pre-deploy backup in `pauta-deploy` change from
-SQLite's backup call to `pg_dump`. One tenant can be dumped or dropped by its schema.
+SQLite's backup call to an atomic whole-database `pg_dump` per environment. Restore
+verification includes roles/grants, shared functions and the state directory's keys,
+tokens and media. Schema-specific export is not yet a standalone recovery procedure:
+tenant rows depend on `control` identities and shared database objects. Separate tenant
+restore comes later, with its own dependency and consistency tests.
 
 **The cut-over.**
 
@@ -433,9 +466,16 @@ SQLite's backup call to `pg_dump`. One tenant can be dumped or dropped by its sc
     running release has just closed, never an older copy: opening a file with `Store`
     runs a start-up step that can write, and a copy that step has not yet touched would
     not match.
-3.  The SQLite file is kept, untouched. A rollback to the previous release reads it, and
-    so loses whatever was written after the cut-over. The decision to roll back is made
-    in the first hour; after that, problems are fixed forward.
+3.  Keep production unavailable for writes, and keep sync, push and publishing stopped
+    while comparing the import and running smoke checks. Keep the SQLite database and
+    a recoverable snapshot of its accompanying state files. Before reopening, restore
+    that matched snapshot if the checks fail; do not rely on hard links retaining token
+    updates after atomic file replacement.
+4.  Reopening writes and external jobs ends simple rollback, irrespective of elapsed
+    time. After that, fix forward. Returning to SQLite requires explicit reconciliation
+    of new writes, token rotations and external actions: an Instagram post that already
+    went live must not become scheduled again from the old database. Record the go/no-go
+    decision and time; an available three-hour window is not a three-hour rollback guarantee.
 
 ### Part B: the wall between tenants
 
@@ -538,7 +578,7 @@ runs as system and takes the tenants in turn.
 | `pauta tenant export <name> <dir>` | A dump of the tenant's schema, the export file admins can already download, and its memberships |
 | `pauta tenant delete <name>` | After `suspend`: the schema, its roles, its state folder and its `control` rows go. An account left with no membership is disabled and removed after 30 days; backups rotate out in 30 days. The command prints what the tenant must revoke by hand: the Meta system user and the OneDrive consent |
 | `pauta member add <tenant> <account> [--until <date>]` | A membership for an account that exists |
-| `pauta backup` | One dump per schema: `control` and each tenant, so one tenant can be restored without the others. A restore is stop, restore, start, for one tenant as for all |
+| `pauta backup` | One consistent whole-database dump per environment plus a state-file recovery procedure. Selective tenant restore needs a later tested dependency-aware procedure |
 
 The log line of a request and each `/metrics` block carry the tenant's id.
 
@@ -1013,7 +1053,7 @@ asked; "not pursued" means it was raised and set aside without a formal choice.
     seller policies on the campaign overview, and the three settings per transaction.
     The expected sizes are small: 250 clients, a few hundred tenants at most.
 *   **Rollout and rollback.** "The cut-over" and "The releases". The one step that
-    cannot be undone without loss is the move itself, after its first hour.
+    cannot be undone without reconciliation is reopening writes and external jobs after the move.
 
 --------------------------------------------------------------------------------
 
@@ -1113,7 +1153,7 @@ not" in this document.
 | `.github/workflows/ci.yml` **(owner)** | Modify | A Postgres service for the test jobs |
 | `.github/workflows/deploy.yml` **(owner)** | Modify | Refuse to deploy release 1 to a host whose `pauta-deploy` does not report "postgres" |
 | `Makefile` **(owner)** | Modify | `make db` starts the compose file locally; `run`, `demo` and the test targets say so when no database answers |
-| `deploy/README.md` **(owner)** | Modify | The container, the roles, the passfile, the cut-over and its one-hour rollback, restoring from a `pg_dump` |
+| `deploy/README.md` **(owner)** | Modify | The container, roles, passfile, maintenance cut-over, pre-reopening rollback boundary, and tested database/state-file restoration |
 | `CLAUDE.md`, `CONTRIBUTING.md` **(owner)**, `README.md` | Modify | "Shape" and "The loop": Postgres, `psycopg`, `make db`, the scope and who says "system", and that SQL in `Store` is written in SQLite's spelling and why. The line "stdlib HTTP server, SQLite, the only runtime dependency is `webauthn`" is rewritten |
 | `docs/decisions/` **(owner)** | Modify | `0013-tenants-and-sellers.md` already records this design; its status line and the row of `README.md` say that the move has shipped |
 | `CHANGELOG.md` | Modify | A line under Unreleased: Pauta runs on Postgres; on screen only the order of names with accents changes |
@@ -1173,8 +1213,10 @@ owner's OK to copy real data off du7.
 | `tests/api/test_publishing_api.py` | Modify | As seller A: the list holds A's clients' posts and accounts only and no connection; B's and the house's post files answer 404; the upload, create, edit, delete and publish routes refuse |
 | `CHANGELOG.md`, `README.md`, `CLAUDE.md` **(owner)** | Modify | Sellers, the assignment table, who may change it |
 
-**Decide before this stage:** open questions 2, 3, 4, 7, 11 and 21 (the name in the
-interface, money, the WhatsApp buttons, what a seller may edit, comments, Publicações).
+**Decide before this stage:** open questions 2, 3, 4, 5, 7, 11 and 21 (the name in the
+interface, money, the WhatsApp buttons, who links Meta accounts, what a seller may edit,
+comments, Publicações). Seller-entered ad-account ids must not automatically grant
+access through the existing first-sync auto-link.
 
 **Done when:** the boundary test passes with no route missing from its table, and
 `/security-review` has been run on the change.
@@ -1184,7 +1226,7 @@ interface, money, the WhatsApp buttons, what a seller may edit, comments, Public
 | File | | What changes and why |
 |---|---|---|
 | `src/pauta/tenants.py` | Create | Creating a tenant in one transaction: schema, roles, tables, grants, policies, its row and host, its state folder. One `Meta`, one OneDrive client, one `Instagram` client with its media folder and one thumbnail cache per tenant, found by the request's tenant, so that the route modules keep using `meta`, `drive` and `ig` as they do today |
-| `src/pauta/cli.py` | Modify | `pauta tenant add`, `list`, `host`, `suspend`, `resume`, `export`, `delete` and `pauta member add`, as in Part B's table; `--tenant` becomes required where there is more than one; `pauta demo` makes two tenants with one person in both; `pauta backup` writes one dump per schema |
+| `src/pauta/cli.py` | Modify | `pauta tenant add`, `list`, `host`, `suspend`, `resume`, `export`, `delete` and `pauta member add`, as in Part B's table; `--tenant` becomes required where there is more than one; `pauta demo` makes two tenants with one person in both; backup remains a whole-environment snapshot until selective restore is verified |
 | `src/pauta/server.py` | Modify | An unknown host is "not found"; the origin check accepts the request's own host when it is a tenant's; reserved names |
 | `src/pauta/auth.py` **(owner)** | Modify | An invite belongs to a tenant, carries its role and creates a membership there. A membership past its `expires` date, or disabled, counts as absent. Disabling a member writes the membership, never the account. A new-passkey link made by an admin is refused for a person with a membership in another tenant |
 | `src/pauta/routes/campaigns.py`, `src/pauta/meta.py`, `src/pauta/routes/publishing.py`, `src/pauta/instagram.py` | Modify | The one-time `state` of a Meta sign-in, for ads and for publishing, remembers the tenant; the callback on the fixed address finishes and sends the browser to the tenant's host |

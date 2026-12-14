@@ -1,7 +1,8 @@
 # 13. Tenants and sellers: Postgres, a schema per tenant, the tenant by host name
 
-- **Status:** accepted in its main lines on 2026-11-22 and 2026-11-23; nothing is built. A
-  first trial on Postgres ran on 2026-11-22. The design has not been reviewed.
+- **Status:** accepted in its main lines on 2026-11-22 and 2026-11-23; foundation merged
+  in PR #12, application/import work in PRs #13 and #14. Reviewed on 2026-12-14 against
+  release 1.22.3. Production cutover still requires backup/restore and deployment work.
 - **Design:** `docs/designs/2026-11-22_tenants-and-sellers.md`, with its brief beside it.
   Set aside: `docs/access-and-operator-spec.md`.
 - **Replaces in decision 5:** the layout (a control database plus one SQLite file per
@@ -43,7 +44,7 @@ SQL were set aside for that reason.
 | The owner | No flag and no special access. In another tenant the owner is a member with an end date, added from the command line, logged, and visible in that tenant's people list. A masked support view is set aside | 2026-11-20 |
 | Per tenant | A Meta client, a OneDrive client, a sync lock, a state folder with its token files, a `/metrics` block, a dump in the backup. The Meta app and its secret and the session key are one per environment | 2026-11-11 |
 | How `Store`'s SQL reaches Postgres | Through a small adapter. The SQL stays as it is written; what Postgres refuses is fixed in place. Text timestamps and 0/1 flags are kept so that every answer stays the same | 2026-11-23 |
-| The move | A command imports the SQLite file into `control` and tenant 1, keeping every id, and compares every table before the service starts. The file is kept; a rollback reads it and loses what was written since, so it is decided in the first hour | 2026-11-22 |
+| The move | Import into `control` and tenant 1, preserving ids and comparing every table. Keep writes and external jobs stopped during verification. Simple rollback ends when they resume; later recovery must reconcile writes, credentials and already-published posts | 2026-11-22; operational boundary clarified 2026-12-14 |
 | What today's team notices | Nothing, except that names with accents sort among their letters | 2026-11-23 |
 | Where Postgres runs | A container on du7 | 2026-11-22 |
 | Versions | Two channels, stable and next; a tenant is on one of them | 2026-11-22 |

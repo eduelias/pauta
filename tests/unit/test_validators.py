@@ -4,6 +4,7 @@ import hashlib
 
 import pytest
 
+import pg
 from pauta import db as m
 from pauta.db import Invalid, clean, gravatar
 
@@ -118,7 +119,7 @@ def test_client_and_account_references(store):
                 m._client(bad, conn)
         assert m._account(None, conn) is None
         assert m._account(0, conn) is None
-        conn.execute("INSERT INTO account(id, name, handle, disabled) VALUES (7, 'Off', 'h', 1)")
+        pg.member("Off", id=7, disabled=1)
         for bad in ("x", 999, 7):  # unknown, and disabled people can't be assigned
             with pytest.raises(Invalid):
                 m._account(bad, conn)

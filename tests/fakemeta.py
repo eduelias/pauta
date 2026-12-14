@@ -30,7 +30,7 @@ runs" state between the two calls and the "after" state once the pass has ended.
 
 Tests never talk to the real Meta. Point a Meta at it with
 `Meta(path, app_id=APP_ID, config_id=CONFIG_ID, graph=fake.graph, dialog=fake.dialog)` and
-write SECRET to `<db>.meta-secret` (see `secret()`).
+write SECRET to the state directory's `meta-secret` (see `secret()`).
 """
 
 from __future__ import annotations
@@ -239,9 +239,9 @@ BALANCE = {
 }
 
 
-def secret(db_path) -> Path:
+def secret(paths) -> Path:
     """Put the fake app secret where Pauta looks for it."""
-    f = Path(f"{db_path}.meta-secret")
+    f = paths.meta_secret
     f.write_text(SECRET + "\n")
     f.chmod(0o600)
     return f

@@ -166,8 +166,7 @@ def test_my_own_link_dies_with_a_passkey_i_remove(team):
     assert call(f"{base}/api/move/{mine}")[0] == 404
 
 
-def test_open_mode_has_no_passkeys_to_manage(tmp_path):
-    store = __import__("pauta.db", fromlist=["Store"]).Store(tmp_path / "pauta.db")
+def test_open_mode_has_no_passkeys_to_manage(store):
     httpd, base = start(store, Auth(store, enabled=False))
     try:
         assert call(f"{base}/api/me/passkeys")[1] == []

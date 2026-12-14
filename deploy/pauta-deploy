@@ -101,6 +101,25 @@ status() {
 }
 
 backup_db() {
+    if [ -f /etc/pauta/pgpass ]; then
+        local ready
+        ready=$(as_user env PGPASSFILE=/etc/pauta/pgpass psql -h 127.0.0.1 -p 55432 \
+                -U pauta_system -d pauta -XAt -c "SELECT to_regclass('control.tenant') IS NOT NULL") ||
+            die "cannot inspect Postgres before backup"
+        if [ "$ready" = t ]; then
+            as_user mkdir -p -m 0700 "$BACKUPS"
+            local dump
+            dump="$BACKUPS/pauta-$(date +%Y%m%d-%H%M%S)-before-$1.dump"
+            if as_user env PGPASSFILE=/etc/pauta/pgpass pg_dump -h 127.0.0.1 -p 55432 \
+                    -U pauta_system -d pauta -Fc -f "$dump.tmp"; then
+                mv "$dump.tmp" "$dump"
+                return 0
+            fi
+            rm -f "$dump.tmp"
+            die "Postgres backup failed"
+        fi
+        [ ! -f "$STATE_DIR/.postgres-active" ] || die "active Postgres database has no tenant table"
+    fi
     # online SQLite backup with the system Python, so it never runs the new release's code
     # (which would migrate the schema before the switch)
     [ -f "$STATE_DIR/pauta.db" ] || return 0
@@ -173,6 +192,10 @@ prune() {
 
 activate() {  # VERSION: switch, check health, roll back on failure
     local version=$1 old
+    if [ -f "$STATE_DIR/.postgres-active" ] &&
+            ! compgen -G "$RELEASES/$version/lib/python*/site-packages/pauta/importer.py" >/dev/null; then
+        die "cannot switch back to SQLite after Postgres cutover; reconcile data first"
+    fi
     old=$(readlink -e "$ROOT/current" 2>/dev/null || true)
     if [ "$old" = "$RELEASES/$version" ]; then
         systemctl restart "$SERVICE"
@@ -191,7 +214,9 @@ activate() {  # VERSION: switch, check health, roll back on failure
     fi
     log "$version did not come up healthy (healthz: ${got:-no answer}); last log lines:"
     journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
-    if [ -n "$old" ] && [ "$old" != "$RELEASES/$version" ]; then
+    if [ -n "$old" ] && [ "$old" != "$RELEASES/$version" ] &&
+            { [ ! -f "$STATE_DIR/.postgres-active" ] ||
+              compgen -G "$old/lib/python*/site-packages/pauta/importer.py" >/dev/null; }; then
         switch_to "$old"
         record "FAILED $version, rolled back to $(basename "$old") (healthz: $(health_version || echo down))"
         log "rolled back to $(basename "$old")"
@@ -203,7 +228,7 @@ activate() {  # VERSION: switch, check health, roll back on failure
 
 main() {
     if [ "$*" = --capabilities ]; then  # no lock: the answer must not wait for a running deploy
-        echo "pinned activate"
+        echo "pinned activate postgres"
         return 0
     fi
     [ "$(id -u)" -eq 0 ] || die "run me as root (sudo)"

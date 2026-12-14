@@ -31,8 +31,8 @@ BUSINESS_ID = "2251000000000741"  # the portfolio a login is for
 SYSTEM_USER = "122000000000000496"
 
 
-def ig_secret(db_path) -> Path:
-    path = Path(f"{db_path}.ig-secret")
+def ig_secret(paths) -> Path:
+    path = paths.ig_secret
     path.write_text(IG_SECRET + "\n")
     return path
 

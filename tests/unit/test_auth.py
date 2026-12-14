@@ -1,24 +1,19 @@
 """Sessions, invites, passkey flows and account settings, without HTTP."""
 
-import sqlite3
 import time
 
 import pytest
 
+import pg
 from pauta import auth as auth_mod
 from pauta.auth import COOKIE, Auth, AuthError, device_label
-from pauta.db import SCHEMA_VERSION, STARTS, Invalid, NotFound, Store
+from pauta.db import STARTS, Invalid, NotFound, Store
+from pauta.paths import Paths
 from softpasskey import SoftPasskey
 
 
 def add_account(store, name="Ana", **cols):
-    fields = {"name": name, "handle": f"h-{name}", **cols}
-    with store.db() as conn:
-        keys = ", ".join(fields)
-        marks = ", ".join("?" for _ in fields)
-        return conn.execute(
-            f"INSERT INTO account({keys}) VALUES ({marks})", tuple(fields.values())
-        ).lastrowid
+    return pg.member(name, **cols)
 
 
 def cookie_value(set_cookie: str) -> str:
@@ -67,9 +62,9 @@ def test_cookie_round_trip_and_survives_a_restart(store, auth, tmp_path):
     assert "Secure" not in auth.make_cookie(aid, secure=False)
     cookie = cookie_value(header)
     assert auth.account_from_cookie(f"other=1; {cookie}")["id"] == aid
-    again = Auth(Store(store.path), enabled=True)  # same DB: same signing secret
+    again = Auth(Store(store.database, store.paths), enabled=True)  # same DB: same signing secret
     assert again.account_from_cookie(cookie)["id"] == aid
-    elsewhere = Auth(Store(tmp_path / "other.db"), enabled=True)
+    elsewhere = Auth(Store(store.database, Paths(tmp_path / "other")), enabled=True)
     assert elsewhere.account_from_cookie(cookie) is None
 
 
@@ -95,8 +90,7 @@ def test_expired_and_disabled_sessions_end(store, auth, monkeypatch):
     monkeypatch.setattr(auth_mod.time, "time", lambda: later)
     assert auth.account_from_cookie(cookie) is None
     monkeypatch.undo()
-    with store.db() as conn:
-        conn.execute("UPDATE account SET disabled=1 WHERE id=?", (aid,))
+    pg.set_member(aid, disabled=1)
     assert auth.account_from_cookie(cookie) is None
     assert auth.account_from_cookie(None) is None
     assert Auth.clear_cookie(secure=True).startswith(f"{COOKIE}=; Path=/; Max-Age=0")
@@ -122,7 +116,7 @@ def test_invites(store, auth):
     assert auth.invite_info("nope") is None and auth.invite_info("") is None
     old, _ = auth.create_invite(days=-1)
     assert auth.invite_info(old) is None
-    with store.db() as conn:  # only the hash is stored
+    with pg.control() as conn:  # only the hash is stored
         assert not conn.execute("SELECT 1 FROM invite WHERE token_hash=?", (token,)).fetchone()
 
 
@@ -200,8 +194,7 @@ def test_login(store, auth):
     bad["response"]["signature"] = bad["response"]["signature"][::-1]
     with pytest.raises(AuthError, match="não aceita"):
         auth.login_verify(opts["flow"], bad)
-    with store.db() as conn:
-        conn.execute("UPDATE account SET disabled=1")
+    pg.set_member(disabled=1)
     opts = auth.login_options()
     with pytest.raises(AuthError, match="desativada"):
         auth.login_verify(opts["flow"], key.get(opts["options"], ""))
@@ -261,8 +254,7 @@ def test_whatsapp_is_free_text_like_a_clients(store, auth):
 
 
 def _account(store, aid):
-    with store.db() as conn:
-        return dict(conn.execute("SELECT * FROM account WHERE id=?", (aid,)).fetchone())
+    return pg.account(aid)
 
 
 @pytest.mark.parametrize(
@@ -338,12 +330,12 @@ def test_a_passkey_for_a_domain_pauta_left_is_not_the_one_that_stays(store, auth
         opts = auth.register_options(account=acc)
         auth.register_verify(opts["flow"], SoftPasskey().create(opts["options"]))
     real, old1, old2 = [k["id"] for k in auth.passkeys(acc["id"])]
-    with store.db() as db:
+    with pg.control() as db:
         db.execute("UPDATE passkey SET rp_id='pauta.example'")  # all from the domain we left
     for k in (real, old1, old2):
         with pytest.raises(AuthError, match="única passkey"):  # none would sign in after
             auth.remove_passkey(acc["id"], k)
-    with store.db() as db:
+    with pg.control() as db:
         db.execute("UPDATE passkey SET rp_id='' WHERE id=?", (real,))  # as 1.5 made them
     with pytest.raises(AuthError, match="única passkey"):
         auth.remove_passkey(acc["id"], real)  # two would be left, neither of them usable
@@ -376,28 +368,6 @@ def test_start_screen_is_one_of_the_screens_or_the_painel(store, auth):
     assert auth.viewer_for(None)["start"] == ""
 
 
-def test_schema_v14_gains_the_start_screen(tmp_path):
-    """v15 adds the screen a person opens the app on; a v14 database (1.13.1) gets the
-    column on open, every account on the Painel as before."""
-    store = Store(tmp_path / "old.db")
-    aid = add_account(store)
-    conn = sqlite3.connect(tmp_path / "old.db")
-    conn.executescript(
-        "ALTER TABLE account DROP COLUMN start; UPDATE meta SET value='14' WHERE key='schema';"
-    )
-    conn.commit()
-    conn.close()
-    store = Store(tmp_path / "old.db")
-    with store.db() as db:
-        version = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
-        assert version == str(SCHEMA_VERSION)
-    assert _account(store, aid)["start"] == ""
-    Auth(store, enabled=True, rp_id="localhost", origins=["http://localhost"]).set_start(
-        aid, "quadro"
-    )
-    assert _account(store, aid)["start"] == "quadro"
-
-
 def test_in_flight_passkey_registration_fails_after_logout_or_disable(store, auth):
     token, _ = auth.create_invite()
     opts = auth.register_options(invite=token, name="Ana")
@@ -410,8 +380,10 @@ def test_in_flight_passkey_registration_fails_after_logout_or_disable(store, aut
     # disabling the account between options and verify also invalidates the flow
     acc = _account(store, acc["id"])
     add_opts2 = auth.register_options(account=acc)
-    with store.db() as db:
-        db.execute("UPDATE account SET disabled=1 WHERE id=?", (acc["id"],))
+    with auth._control() as (db, tenant):
+        db.execute(
+            "UPDATE membership SET disabled=1 WHERE account=? AND tenant=?", (acc["id"], tenant)
+        )
     with pytest.raises(AuthError, match="expirou"):
         auth.register_verify(add_opts2["flow"], SoftPasskey().create(add_opts2["options"]))
     assert len(auth.passkeys(acc["id"])) == 1

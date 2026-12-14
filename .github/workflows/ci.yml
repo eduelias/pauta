@@ -165,6 +165,16 @@ jobs:
     outputs:
       wheel_sha256: ${{ steps.sums.outputs.wheel }}
       lock_sha256: ${{ steps.sums.outputs.lock }}
+    # the release runs on Postgres: the same image as the tests, laid out as `make local-db` does
+    services:
+      postgres:
+        image: postgres:17.12@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
+        env:
+          POSTGRES_PASSWORD: pauta-dev
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -196,6 +206,10 @@ jobs:
           /tmp/rel/bin/pip install -q --require-hashes --only-binary=:all: -r dist/requirements.lock
           /tmp/rel/bin/pip install -q --no-deps dist/pauta-*.whl
           version=$(/tmp/rel/bin/pauta --version | cut -d' ' -f2)
+          docker exec -i ${{ job.services.postgres.id }} psql -qU postgres -v ON_ERROR_STOP=1 \
+            < deploy/postgres/local.sql
+          export PAUTA_DB=postgresql://127.0.0.1:55432/pauta_local PGPASSWORD=pauta-dev
+          /tmp/rel/bin/pauta migrate --host localhost
           PAUTA_STATE_DIR=/tmp/state /tmp/rel/bin/pauta serve --port 8099 &
           for _ in $(seq 30); do curl -fsS localhost:8099/healthz && break; sleep 0.3; done
           test "$(curl -fsS localhost:8099/healthz | jq -r .version)" = "$version"

@@ -497,3 +497,39 @@ The Meta card on Configurações shows each connected portfolio and its token's 
 record to undo it completely. The DB stays in `/var/lib/pauta`. To retire the runner:
 `cd /opt/gh-runner/actions-runner && sudo ./svc.sh uninstall`, remove it under the repo's
 Settings → Actions → Runners, and delete `/etc/sudoers.d/gh-runner-pauta`.
+# Postgres cutover (2026-12-14)
+
+Production previously still ran as `esaleh` from `/home/esaleh/.local/share/pauta`.
+Check installed units, not only this repository, before a migration. Preserve a stopped,
+matched copy of that entire directory and the old units before moving to `/var/lib/pauta`.
+
+Postgres 17.12 uses the pinned image in `postgres/compose.yml`, loopback port 55432 and
+local-disk data. The dedicated container is `pauta-postgres`; its protected environment
+file is `/opt/pauta-postgres/postgres.env`. Credentials are in the **Du7 Tech** vault,
+item **pauta-postgres .env**, with separate `pauta` and `pauta_dev` system/app passwords.
+The service-user passfiles are `/etc/pauta/pgpass` and `/etc/pauta-dev/pgpass` (0600).
+PostgreSQL 17 client tools must be installed for `psql`, `pg_dump` and `pg_restore`.
+
+Each converted unit has a root-owned drop-in setting `PAUTA_DB` to
+`postgresql://127.0.0.1:55432/<database>`, `PGPASSFILE`, `PAUTA_BIN` to that environment's
+`current/bin/pauta`, and `PAUTA_IMPORT_HOSTS` to its approved hosts. Install
+`pauta-prepare-postgres` as `/usr/local/lib/pauta/prepare-postgres` and use it as
+`ExecStartPre` under the service sandbox. It imports the retained `pauta.db` only into
+an empty database, migrates on later starts and writes `.postgres-active` to prevent
+automatic fallback to SQLite. Failed PostgreSQL backups must stop deployment.
+
+For rehearsal and cutover, stop external jobs (`PAUTA_META_SYNC=off`, `PAUTA_PUBLISH=off`)
+and block public access before starting the candidate. Verify import counts/checksums
+and restored data before reopening. `PAUTA_PUBLISH=off` pauses the scheduler only;
+public access must stay blocked to prevent manual publication and writes.
+
+`pauta backup` now publishes an atomic, mode-0600 custom-format whole-database dump.
+Restore requires the matching roles, shared objects and a protected state-directory
+snapshot; a dump alone does not include credentials or media. Run `pg_restore --exit-on-error`
+against a separate empty database and compare data before trusting a backup. The backup
+unit must permit loopback networking and read the appropriate passfile. NAS replication
+must include `.dump` files and preserve restrictive permissions.
+
+The owner approved same-window cutover instead of a week on dev, conditional on successful
+CI, dev rehearsal and restore/import checks. Simple rollback ends when writes and external
+jobs resume. After that, fix forward: restoring SQLite could lose writes and republish posts.

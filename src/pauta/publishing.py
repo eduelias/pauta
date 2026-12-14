@@ -9,9 +9,10 @@ Story, a caption, for one of those accounts and the client it is assigned to. It
 only while its account is connected and still that client's (`why_not`).
 Its `kind` says where it goes: `feed` (a JPEG), `story` (a JPEG or a video) or `reel` (a
 video). Instagram's API has no scheduling: Pauta keeps the post and publishes it when it is
-due. Instagram fetches the file itself from a public address, so each lives under
-`<db>.media/<token>.<jpg|mp4|mov>` and is served at `/api/media/<token>.<ext>`: unguessable,
-and gone with its post (a video goes as soon as it is published: it is large).
+due. Instagram fetches the file itself from a public address, so each lives under the
+tenant's `media/<token>.<jpg|mp4|mov>` (paths.py) and is served at
+`/api/media/<token>.<ext>`: unguessable, and gone with its post (a video goes as soon as it
+is published: it is large).
 
 Publishing is three calls (a container, wait until ready, publish). A post is claimed
 (`publishing`) before the first, so two taps or a tap and the scheduler never post twice. A
@@ -32,7 +33,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import obs
+from . import obs, scope
 from .db import CONTROL, Invalid, NotFound, Store
 from .instagram import BAD_VIDEO, SLOW_VIDEO, Instagram, InstagramError
 
@@ -235,7 +236,7 @@ class Posts:
 
     def __init__(self, store: Store):
         self.store = store
-        self.media_dir = Path(f"{store.path}.media")
+        self.media_dir = store.paths.media
 
     # ---- images ---------------------------------------------------------------------------
 
@@ -521,7 +522,7 @@ class Posts:
             )
             pid = db.execute(
                 "INSERT INTO post(client, ig_id, caption, alt_text, media, width, height, kind, "
-                "media_type, status, due, account) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "media_type, status, due, account) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
                 (
                     client,
                     ig_id,
@@ -536,7 +537,7 @@ class Posts:
                     due,
                     by,
                 ),
-            ).lastrowid
+            ).fetchone()[0]
         obs.event("post_created", account=by, post=pid, status=status, kind=kind)
         return self.post(pid)
 
@@ -779,7 +780,7 @@ class Publisher:
         self.posts, self.ig, self.origin, self.clock = posts, ig, origin, clock
         self.last_chores: datetime | None = None
         self._stop = threading.Event()
-        self.thread = threading.Thread(target=self._loop, name="publisher", daemon=True)
+        self.thread = scope.thread(self._loop, name="publisher")
 
     def start(self) -> None:
         self.thread.start()

@@ -8,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from playwright.sync_api import expect
 
+import pg
+
 pytestmark = pytest.mark.e2e
 
 ADS = "https://www.facebook.com/ads/library/?id=123"
@@ -15,10 +17,7 @@ ADS = "https://www.facebook.com/ads/library/?id=123"
 
 def signed_in(live, device, **context_args):
     base, auth, store = live
-    with store.db() as conn:
-        aid = conn.execute(
-            "INSERT INTO account(name, handle, is_admin) VALUES ('Renato Lima', 'h', 1)"
-        ).lastrowid
+    aid = pg.member("Renato Lima", is_admin=1)
     value = auth.make_cookie(aid, secure=False).split(";")[0].split("=", 1)[1]
     d = device(**context_args)
     d.context.add_cookies([{"name": "pauta_session", "value": value, "url": base}])

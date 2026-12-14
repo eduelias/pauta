@@ -15,8 +15,8 @@ Concluído*, and every change lands on the request's timeline. It replaced the s
 - Files on requests (images, short videos), kept in the team's OneDrive instead of on the
   server, with a view-only link to send the client.
 - Brazilian Portuguese UI, installable on phones, link previews for WhatsApp and Slack.
-- One Python process and one SQLite file. The only runtime dependency is
-  [py_webauthn](https://github.com/duo-labs/py_webauthn).
+- One Python process and one Postgres database. The runtime dependencies are
+  [psycopg](https://www.psycopg.org/) and [py_webauthn](https://github.com/duo-labs/py_webauthn).
 
 ## Develop
 
@@ -24,7 +24,7 @@ Needs [uv](https://docs.astral.sh/uv/) and Node (only for `node --check`).
 
 ```
 make setup      # dev tools, plus Chromium for the browser tests
-make demo       # made-up clients and requests in ./state
+make demo       # made-up clients and requests (Postgres in Docker, see make db)
 make run        # http://localhost:8088, open mode (no accounts)
 make check      # what CI runs: lint, tests with coverage, browser tests
 ```

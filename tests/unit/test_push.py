@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
+import pg
 from pauta.db import PUSH_DEVICES, NotFound
 from pauta.push import TOKEN_SECONDS, Push, describe
 
@@ -25,7 +26,7 @@ def test_the_key_is_made_once_and_kept_private_next_to_the_database(store):
     push = Push(store)
     assert not push.key_file.exists()  # nothing until someone asks for notifications
     key = push.public_key
-    assert push.key_file.name == "pauta.db.push-key"
+    assert push.key_file.name == "push-key"
     assert stat.S_IMODE(push.key_file.stat().st_mode) == 0o600
     point = unb64(key)
     assert len(point) == 65 and point[0] == 4  # an uncompressed P-256 point
@@ -129,9 +130,8 @@ def test_the_texts(store):
 
 @pytest.fixture()
 def people(store):
-    with store.db() as db:
-        db.execute("INSERT INTO account(name, handle) VALUES ('Renato', 'renato')")
-        db.execute("INSERT INTO account(name, handle) VALUES ('Piero', 'piero')")
+    pg.member("Renato")
+    pg.member("Piero")
     client = store.save_client({"name": "Clínica Bem Estar"})
     return 1, 2, client["id"]
 
@@ -177,8 +177,7 @@ def test_who_is_told(store, people):
     store.push_subscribe(piero, APPLE + "/piero")
     assert store.push_targets(nato) == [APPLE + "/piero"]
     assert store.push_targets(None) == [APPLE + "/nato", APPLE + "/piero"]  # the CLI did it
-    with store.db() as db:
-        db.execute("UPDATE account SET disabled=1 WHERE id=?", (piero,))
+    pg.set_member(piero, disabled=1)
     assert store.push_targets(nato) == []
     # whoever enables a device last has it: Renato signs in on what was Piero's phone
     store.push_subscribe(nato, APPLE + "/piero")

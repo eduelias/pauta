@@ -16,6 +16,7 @@ import pytest
 
 from fakemeta import APP_ID, BUSINESS, CONFIG_ID, SECRET, oauth_error, secret
 from pauta import meta as meta_mod
+from pauta import scope as scope_mod
 from pauta.meta import (
     NO_BALANCE,
     NO_BALANCE_ANSWER,
@@ -30,6 +31,7 @@ from pauta.meta import (
     MetaError,
     cents,
 )
+from pauta.paths import Paths
 
 
 def connect(meta, fake, account=7):
@@ -52,14 +54,14 @@ def test_cents():
 
 
 def test_off_without_app_config_or_secret(store):
-    assert not Meta(store.path).enabled
-    m = Meta(store.path, app_id=APP_ID, config_id=CONFIG_ID)
+    assert not Meta(store.paths).enabled
+    m = Meta(store.paths, app_id=APP_ID, config_id=CONFIG_ID)
     assert not m.enabled  # no secret file yet
     m.secret_file.write_text("\n")
     assert not m.enabled  # an empty one doesn't count
-    secret(store.path)
+    secret(store.paths)
     assert m.enabled and not m.connected
-    assert not Meta(store.path, app_id=APP_ID).enabled  # no config id
+    assert not Meta(store.paths, app_id=APP_ID).enabled  # no config id
     assert m.status() == {
         "enabled": True,
         "connected": False,
@@ -73,7 +75,7 @@ def test_off_without_app_config_or_secret(store):
     with pytest.raises(MetaError) as e:
         m.accounts()
     assert e.value.status == 409
-    off = Meta(store.path)
+    off = Meta(store.paths)
     with pytest.raises(MetaError) as e:
         off.start_connect(1)
     assert e.value.status == 400 and e.value.reason == "desligado"
@@ -83,16 +85,16 @@ def test_off_without_app_config_or_secret(store):
 
 
 def test_from_env(store, monkeypatch):
-    secret(store.path)
+    secret(store.paths)
     monkeypatch.setenv("PAUTA_META_APP_ID", APP_ID)
     monkeypatch.setenv("PAUTA_META_CONFIG_ID", CONFIG_ID)
     monkeypatch.setenv("PAUTA_ORIGIN", " https://acc.pauta.cc/ , https://pauta.cc")
-    m = Meta.from_env(store.path)
+    m = Meta.from_env(store.paths)
     assert m.enabled and m.redirect_uri == "https://acc.pauta.cc/api/meta/callback"
     assert m.graph == "https://graph.facebook.com/v26.0"
     assert m.dialog == "https://www.facebook.com/v26.0/dialog/oauth"
     monkeypatch.delenv("PAUTA_ORIGIN")
-    assert Meta.from_env(store.path).redirect_uri == "http://localhost:8088/api/meta/callback"
+    assert Meta.from_env(store.paths).redirect_uri == "http://localhost:8088/api/meta/callback"
 
 
 def test_dialog_url(meta_on):
@@ -114,7 +116,7 @@ def test_dialog_url(meta_on):
 def test_connect_saves_the_token_privately(meta_on, fake_meta):
     connect(meta_on, fake_meta, account=7)
     token_file = meta_on.token_file(BUSINESS)
-    assert token_file.name == "pauta.db.meta-token.300000000000003"
+    assert token_file.name == "meta-token.300000000000003"
     saved = json.loads(token_file.read_text())
     assert saved["access_token"] == fake_meta.token
     assert saved["business_id"] == "300000000000003"
@@ -372,11 +374,11 @@ def test_no_thread_to_read_behind_the_list_keeps_the_list_and_the_lock_free(link
         def start(self):
             raise RuntimeError("can't start new thread")
 
-    # only the module's view of threading: the fake Graph server keeps its own threads
-    monkeypatch.setattr(meta_mod, "threading", types.SimpleNamespace(Thread=NoThread))
+    # only the module's view of threads: the fake Graph server keeps its own
+    monkeypatch.setattr(meta_mod, "scope", types.SimpleNamespace(thread=NoThread))
     assert linked.accounts() == first
     assert not linked._reading.locked()
-    monkeypatch.setattr(meta_mod, "threading", threading)
+    monkeypatch.setattr(meta_mod, "scope", scope_mod)
     assert linked.accounts(stale=False) == first  # a waiting reader isn't stuck behind it
 
 
@@ -454,7 +456,7 @@ def test_revoked_token_says_connect_again(linked, fake_meta):
     assert st["connections"][0]["state"] == "revoked" and linked.error == REVOKED
     # the mark lives in the file: a restart still knows
     assert (
-        Meta(linked.secret_file.with_suffix(""), APP_ID, CONFIG_ID).connections()[0]["state"]
+        Meta(Paths(linked.secret_file.parent), APP_ID, CONFIG_ID).connections()[0]["state"]
         == "revoked"
     )
     fake_meta.token_invalid = False
@@ -662,8 +664,8 @@ def test_business_id_must_be_digits(meta_on, fake_meta, monkeypatch):
     assert conn["business_id"] == "500000000000005"
     assert conn["business_name"] == "Pauta (usuário do sistema)"
     assert fake_meta.seen == ["/me"]
-    files = {f.name for f in meta_on.secret_file.parent.iterdir() if "token" in f.name}
-    assert files == {"pauta.db.meta-token.500000000000005"}
+    files = {f.name for f in meta_on.legacy_file.parent.iterdir() if "token" in f.name}
+    assert files == {"meta-token.500000000000005"}
     # neither id: nothing to key the connection by, so nothing is saved
     real = meta_on._get
 
@@ -684,7 +686,7 @@ def test_meta_down_or_unreachable(linked, fake_meta, store):
         linked.accounts()
     assert e.value.status == 502 and not linked.error
     fake_meta.down = False
-    gone = Meta(store.path, app_id=APP_ID, config_id=CONFIG_ID, graph="http://127.0.0.1:9/v26.0")
+    gone = Meta(store.paths, app_id=APP_ID, config_id=CONFIG_ID, graph="http://127.0.0.1:9/v26.0")
     with pytest.raises(MetaError) as e:
         gone.accounts()
     assert e.value.status == 502

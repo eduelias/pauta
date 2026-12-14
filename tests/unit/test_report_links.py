@@ -3,13 +3,12 @@ long and random, one live link per card, expiry, revoking, and `report.public_re
 keeping only what the chosen metrics draw."""
 
 import re
-import sqlite3
 from datetime import date, timedelta
 
 import pytest
 
 from pauta import assets, report
-from pauta.db import SCHEMA_VERSION, Invalid, NotFound, Store
+from pauta.db import Invalid, NotFound
 
 ACTIVE = {
     "id": "23850001",
@@ -49,33 +48,6 @@ def campaign(store):
     )
     with store.db() as db:
         return db.execute("SELECT id FROM campaign").fetchone()[0]
-
-
-def test_schema_v14_gains_the_report_link_table(tmp_path):
-    """A v13 database (the previous release) gets the table on open, nothing else changes."""
-    Store(tmp_path / "old.db")
-    conn = sqlite3.connect(tmp_path / "old.db")
-    conn.executescript("DROP TABLE report_link; UPDATE meta SET value='13' WHERE key='schema';")
-    conn.commit()
-    conn.close()
-    store = Store(tmp_path / "old.db")
-    with store.db() as db:
-        assert db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0] == str(
-            SCHEMA_VERSION
-        )
-        cols = {r[1] for r in db.execute("PRAGMA table_info(report_link)")}
-    assert cols == {
-        "token",
-        "campaign",
-        "since",
-        "until",
-        "metrics",
-        "reach",
-        "created",
-        "created_by",
-        "expires",
-        "revoked",
-    }
 
 
 def test_a_link_is_long_random_and_live_for_5_days(store, campaign):

@@ -10,6 +10,12 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Changed
+
+- **Preparação para Postgres.** O trabalho de migração incorpora as correções da versão
+  1.22.3 e mantém os testes de sessões, publicações, relatórios e financeiro no Postgres.
+  A troca em produção continua condicionada à verificação de importação, backup e restauração.
+
 ## [1.22.3] - 2026-12-14
 
 ### Changed
