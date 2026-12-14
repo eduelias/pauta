@@ -1,6 +1,8 @@
-# Publicações: posts for a client's Instagram (beta, acceptance only)
+# Publicações: posts for a client's Instagram (beta)
 
-- **Status:** a first cut built on 2026-11-12 to be tried on acceptance with the owner's own
+- **Status, 2026-12-11:** on in production too, after Meta approved App Review; production and
+  acceptance share the one publishing app (deploy/README.md). What follows is the history.
+- **Status, first cut:** built on 2026-11-12 to be tried on acceptance with the owner's own
   profile (@du7dev) as the client. Off everywhere the Instagram app is not configured, so
   production does not show it. Not a decision record yet: it becomes one (and amends
   decision 8's "Pauta only reads") if the trial says the module is worth keeping.
@@ -32,7 +34,7 @@ writes. Publishing writes to a client's public profile. They share nothing:
 
 | | Campanhas (`meta.py`) | Publicações (`instagram.py`) |
 |---|---|---|
-| Meta app | **Pauta** (production), **Pauta (acc)** (its test version) | Its own: **Pauta Publicações (acc)** on acceptance |
+| Meta app | **Pauta** (production), **Pauta (acc)** (its test version) | Its own: **Pauta Publicações (acc)**, on acceptance and (since 2026-12-11) production |
 | Login | Facebook Login for Business, a system user per ads portfolio | The same dialog with another configuration ("Unified Login"): the asset is an Instagram account, and the person may sign in with Instagram itself |
 | Ids and secret | `PAUTA_META_APP_ID`, `PAUTA_META_CONFIG_ID`, `<db>.meta-secret` | `PAUTA_IG_APP_ID`, `PAUTA_IG_CONFIG_ID`, `<db>.ig-secret` |
 | Tokens | `<db>.meta-token.<business>`, never expire | `<db>.ig-tokens`, one per portfolio (`biz-<portfolio id>`), never expire (the configuration says so) |

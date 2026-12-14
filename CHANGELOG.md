@@ -10,6 +10,12 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Changed
+
+- **Publicações em produção.** A Meta aprovou o app de publicação em 11/12/2026, e a
+  produção passou a ter o módulo ligado (configuração no du7, sem mudança de código).
+  A documentação de deploy e a da revisão do app dizem como ficou.
+
 ### Fixed
 
 - **Segurança e sessões.** Registrar uma nova passkey agora falha se a conta saiu de todos os
