@@ -10,6 +10,15 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Changed
+
+- **Polimento de interface e celular.** Atalhos rápidos no Painel para telas fora da barra
+  inferior do celular, contadores nos filtros de Pedidos (com Tipo visível no celular),
+  aviso de toque no Quadro, seletor compacto de período em Campanhas no celular, barra de
+  atalhos entre seções em Configurações, botão de Relatório e Histórico resumido (com
+  "Ver todos") na página do cliente, publicações listadas acima das contas conectadas em
+  Publicações (sem o selo beta), foco visível por teclado e diálogos acessíveis.
+
 ## [1.24.0] - 2026-12-14
 
 ### Changed

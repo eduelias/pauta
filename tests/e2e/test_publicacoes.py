@@ -368,6 +368,10 @@ def test_two_accounts_of_one_client(live, device, ig, fake_ig):
     waiting = page.locator("#pscheduled .prow")
     expect(waiting).to_contain_text("@pautacc")
     expect(waiting.locator(".pblocked")).to_have_count(0)
+    expect(page.locator(".pbeta")).to_have_count(0)
+    # posts sit above Contas do Instagram once there is at least one post
+    order = page.locator("#app section.panel[id]").evaluate_all("els => els.map(e => e.id)")
+    assert order.index("pscheduled") < order.index("igprofiles")
 
     # that account goes to another client: asked, naming both, and the post says why it waits
     asked.clear()

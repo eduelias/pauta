@@ -127,14 +127,14 @@ async function viewPublishing(query) {
   const scheduled = by(["scheduled", "publishing"]).sort((a, b) => (a.due || "").localeCompare(b.due || ""));
   const group = (title, id, list) => list.length ? `<section class="panel mt" id="${id}"><div class="panel-head"><h2>${title}</h2><span class="muted small">${list.length}</span></div><div class="prows">${list.map(postRow).join("")}</div></section>` : "";
   const ready = postable(doc).length > 0;
+  const posts = group("Agendadas", "pscheduled", scheduled)
+    + group("Rascunhos e falhas", "pdrafts", by(["draft", "failed"]))
+    + group("Publicadas", "ppublished", by(["published"]));
+  const profiles = profilesPanel(doc, clients);
   app.innerHTML = `<div style="max-width:980px">
-    <div class="head"><div><h1>Publicações <span class="pbeta">beta</span></h1><p>O que vai sair no Instagram dos clientes. A Pauta guarda a publicação e publica na hora marcada.</p></div>
+    <div class="head"><div><h1>Publicações</h1><p>O que vai sair no Instagram dos clientes. A Pauta guarda a publicação e publica na hora marcada.</p></div>
       ${ready ? `<a class="btn primary" href="#/publicacoes/nova">${icon("plus")}Nova publicação</a>` : ""}</div>
-    ${profilesPanel(doc, clients)}
-    ${group("Agendadas", "pscheduled", scheduled)}
-    ${group("Rascunhos e falhas", "pdrafts", by(["draft", "failed"]))}
-    ${group("Publicadas", "ppublished", by(["published"]))}
-    ${doc.posts.length ? "" : `<section class="panel mt"><div class="empty"><span class="big">📸</span>${ready ? "Nenhuma publicação ainda." : "Conecte o Instagram e escolha o cliente de uma conta para criar a primeira publicação."}</div></section>`}
+    ${doc.posts.length ? `${posts}${profiles}` : `${profiles}<section class="panel mt"><div class="empty"><span class="big">📸</span>${ready ? "Nenhuma publicação ainda." : "Conecte o Instagram e escolha o cliente de uma conta para criar a primeira publicação."}</div></section>`}
   </div>`;
   const again = () => viewPublishing(new URLSearchParams());
   // a video Instagram is still preparing ends by itself: look again while this list is up

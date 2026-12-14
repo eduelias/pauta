@@ -10,10 +10,18 @@ async function viewSettings(query) {
   const members = await api("GET", "/api/members");
   if (!onScreen("#/configuracoes")) return;
   const o = BOOT.options;
+  const sections = ME.is_admin ? [
+    ["time", "Time"],
+    ...(BOOT.meta?.enabled ? [["meta", "Meta"], ["campsettings", "Campanhas"]] : []),
+    ["finsettings", "Financeiro"],
+    ["lists", "Listas"],
+    ["drive", "Arquivos"],
+  ] : [];
   app.innerHTML = `<div style="max-width:980px">
     <div class="head"><div><h1>Configurações</h1><p>O time, as integrações e as listas da Pauta.</p></div>
       ${ME.is_admin ? `<div class="actions"><button class="btn" id="export">${icon("download")}Exportar dados</button></div>` : ""}</div>
     <a class="profile-link" href="#/perfil" id="toprofile">${avatar(ME.name, "round", ME.avatar)}Seu perfil →</a>
+    ${sections.length ? `<nav class="ctabs" id="settingsjump" aria-label="Seções de Configurações">${sections.map(([id, label]) => `<button type="button" data-jump="${id}">${label}</button>`).join("")}</nav>` : ""}
     <section class="panel" id="time">
         <div class="panel-head"><h2>${icon("team")}Time</h2><span class="muted small">${members.filter((m) => !m.disabled).length} pessoas</span></div>
         ${members.length ? members.map((m) => `<div class="member ${m.disabled ? "off" : ""}">${avatar(m.name, "md round", m.avatar)}
@@ -46,6 +54,10 @@ async function viewSettings(query) {
   </div>`;
   if (ME.is_admin) loadDrive();
   if (ME.is_admin && BOOT.meta?.enabled) loadMeta();
+  $("#settingsjump")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-jump]");
+    if (b) $(`#${b.dataset.jump}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   const back = query?.get("meta");  // the way back from Meta's login (/api/meta/callback)
   if (back) {
     keepHash("#/configuracoes");

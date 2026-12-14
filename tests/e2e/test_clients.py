@@ -422,3 +422,30 @@ def test_the_list_on_a_phone(live, device):
     assert not wide, "the clients screen scrolls sideways on a phone"
     line.click()
     expect(page).to_have_url(re.compile(r"#/cliente/\d+$"))
+
+
+def test_client_history_is_capped_and_modal_is_accessible(admin):
+    """Long client history shows the latest 5 with a Ver todos button; modals expose dialog role
+    and restore focus to the button that opened them."""
+    base, store, page = admin
+    c = store.save_client({"name": "Clínica Viva"})
+    for i in range(7):
+        r = store.create_request({"client": c["id"], "what": f"Campanha {i + 1}"}, None)
+        store.update_request(r["id"], {"status": "done"}, None)
+    page.goto(f"{base}/#/cliente/{c['id']}")
+    expect(page.locator("#chistoryrows .rcard")).to_have_count(5)
+    more = page.locator("#chistorymore")
+    expect(more).to_have_text("Ver todos (7)")
+    more.click()
+    expect(page.locator("#chistoryrows .rcard")).to_have_count(7)
+    expect(more).to_have_count(0)
+
+    trigger = page.locator("#lifecycle")
+    trigger.focus()
+    trigger.click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_have_attribute("aria-modal", "true")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    expect(trigger).to_be_focused()

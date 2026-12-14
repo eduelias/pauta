@@ -124,6 +124,16 @@ function toast(msg, err = false) {
 // Escape leaves a dialog, as a tap on its Cancelar (or "Agora não") does
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#modal [data-a=cancel]")?.click(); });
 
+// Opens html inside #modal as an accessible dialog; returns close(), which restores focus.
+function openModal(html) {
+  const m = $("#modal"), prev = document.activeElement;
+  m.innerHTML = html;
+  const box = m.firstElementChild;
+  if (box) { box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); }
+  m.hidden = false;
+  return () => { m.hidden = true; m.innerHTML = ""; m.onclick = null; prev?.focus?.(); };
+}
+
 // ---------- usage log (decision 11) -------------------------------------------------------------
 // What the team does in the app, for `pauta usage`: event names and prop keys from a fixed
 // table (the server drops the rest), the account id (never a name), nothing from the team's

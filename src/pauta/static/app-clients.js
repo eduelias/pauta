@@ -139,18 +139,18 @@ async function viewClients(query) {
 function clientForm(c = {}) {
   const o = BOOT.options;
   return `<div class="form-grid">
-    <div class="field wide"><label>Nome</label><input class="input" name="name" data-f="name" required value="${esc(c.name || "")}" placeholder="Ex.: Clínica Bem Estar"></div>
-    <div class="field wide wa"><label>${icon("wa")}WhatsApp do cliente</label><input class="input" name="whatsapp" data-f="whatsapp" inputmode="tel" value="${esc(c.whatsapp || "")}" placeholder="(DDD) 9XXXX-XXXX"><span class="hint">para abrir a conversa do relatório daqui</span></div>
-    <div class="field"><label>Segmento</label><select class="input" name="segment" data-f="segment">${selectOpts(o.segment, c.segment || "")}</select></div>
-    <div class="field"><label>Cliente desde</label><input class="input" type="date" name="since" data-f="since" value="${esc(c.since || "")}"></div>
-    <div class="field"><label>Contato no cliente</label><input class="input" name="contact" data-f="contact" value="${esc(c.contact || "")}" placeholder="Nome de quem fala com a gente"></div>
-    <div class="field"><label>Instagram / página</label><input class="input" name="instagram" data-f="instagram" value="${esc(c.instagram || "")}" placeholder="@perfil"></div>
-    <div class="field"><label>ID da conta de anúncios</label><input class="input" name="ad_account" data-f="ad_account" value="${esc(c.ad_account || "")}" placeholder="1234567890"></div>
-    <div class="field wide"><label>Link da página de anúncios</label><input class="input" name="ads_page" data-f="ads_page" value="${esc(c.ads_page || "")}" placeholder="https://www.facebook.com/ads/library/…"></div>
+    <div class="field wide"><label for="cf-name">Nome</label><input class="input" id="cf-name" name="name" data-f="name" required value="${esc(c.name || "")}" placeholder="Ex.: Clínica Bem Estar"></div>
+    <div class="field wide wa"><label for="cf-wa">${icon("wa")}WhatsApp do cliente</label><input class="input" id="cf-wa" name="whatsapp" data-f="whatsapp" inputmode="tel" value="${esc(c.whatsapp || "")}" placeholder="(DDD) 9XXXX-XXXX"><span class="hint">para abrir a conversa do relatório daqui</span></div>
+    <div class="field"><label for="cf-segment">Segmento</label><select class="input" id="cf-segment" name="segment" data-f="segment">${selectOpts(o.segment, c.segment || "")}</select></div>
+    <div class="field"><label for="cf-since">Cliente desde</label><input class="input" id="cf-since" type="date" name="since" data-f="since" value="${esc(c.since || "")}"></div>
+    <div class="field"><label for="cf-contact">Contato no cliente</label><input class="input" id="cf-contact" name="contact" data-f="contact" value="${esc(c.contact || "")}" placeholder="Nome de quem fala com a gente"></div>
+    <div class="field"><label for="cf-instagram">Instagram / página</label><input class="input" id="cf-instagram" name="instagram" data-f="instagram" value="${esc(c.instagram || "")}" placeholder="@perfil"></div>
+    <div class="field"><label for="cf-ad">ID da conta de anúncios</label><input class="input" id="cf-ad" name="ad_account" data-f="ad_account" value="${esc(c.ad_account || "")}" placeholder="1234567890"></div>
+    <div class="field wide"><label for="cf-adspage">Link da página de anúncios</label><input class="input" id="cf-adspage" name="ads_page" data-f="ads_page" value="${esc(c.ads_page || "")}" placeholder="https://www.facebook.com/ads/library/…"></div>
     <div class="field"><label>Acesso à conta</label>${seg("access", o.access, c.access || "Pendente")}</div>
     <div class="field"><label>Situação</label>${seg("state", o.state, c.state || "Ativo", CLIENT_STATE_LABEL)}</div>
-    <div class="field wide"><label>Pasta de criativos (Drive)</label><input class="input" name="drive_url" data-f="drive_url" value="${esc(c.drive_url || "")}" placeholder="https://drive.google.com/…"></div>
-    <div class="field wide"><label>Observações</label><textarea class="input" name="notes" data-f="notes">${esc(c.notes || "")}</textarea></div>
+    <div class="field wide"><label for="cf-drive">Pasta de criativos (Drive)</label><input class="input" id="cf-drive" name="drive_url" data-f="drive_url" value="${esc(c.drive_url || "")}" placeholder="https://drive.google.com/…"></div>
+    <div class="field wide"><label for="cf-notes">Observações</label><textarea class="input" id="cf-notes" name="notes" data-f="notes">${esc(c.notes || "")}</textarea></div>
   </div>`;
 }
 
@@ -185,18 +185,20 @@ async function viewClient(_q, id, previousRoot = null) {
   if (previousRoot && !previousRoot.isConnected) return;
   const open = c.requests.filter(isOpen).sort(sortOpen);
   const past = c.requests.filter((r) => !isOpen(r));
+  const HISTORY_PREVIEW = 5;
   app.innerHTML = `<div>
     <div class="crumb"><a href="#/clientes">Clientes</a><span>/</span><span>${esc(c.name)}</span></div>
     <div class="client-hero">${avatar(c.name, "lg")}<div style="flex:1;min-width:200px"><h1 id="cname">${esc(c.name)} <span class="state ${esc(c.state)}">${esc(clientStateLabel(c.state))}</span></h1>
       <p class="muted" style="margin:4px 0 0">${esc(c.segment || "Sem segmento")}${c.since ? ` · cliente desde ${esc(fmtDate(c.since, { month: "long", year: "numeric" }))}` : ""}</p></div>
-      ${c.state !== "Encerrado" ? `<a class="btn primary" href="#/novo/${c.id}">${icon("plus")}Novo pedido</a>` : ""}</div>
+      <div class="row-gap">${metaVisible() ? `<a class="btn" id="clientreport" href="#/relatorio/cliente/${c.id}">${icon("chart")}Relatório</a>` : ""}${c.state !== "Encerrado" ? `<a class="btn primary" href="#/novo/${c.id}">${icon("plus")}Novo pedido</a>` : ""}</div></div>
     <div class="req">
       <div>
         <section class="panel"><div class="panel-head"><h2>Em aberto</h2><span class="muted small">${open.length}</span></div>
           ${open.length ? `<div class="rcards">${open.map((r) => rcard(r, { client: false })).join("")}</div>` : `<div class="empty">Nenhum pedido em aberto.</div>`}</section>
         <section class="panel"><div class="panel-head"><h2>Resumo do período</h2></div><div id="cresumo"></div></section>
-        ${past.length ? `<section class="panel"><div class="panel-head"><h2>Histórico</h2><span class="muted small">${past.length}</span></div>
-          <div class="rcards">${past.map((r) => rcard(r, { client: false })).join("")}</div></section>` : ""}
+        ${past.length ? `<section class="panel" id="chistory"><div class="panel-head"><h2>Histórico</h2><span class="muted small">${past.length}</span></div>
+          <div class="rcards" id="chistoryrows">${past.slice(0, HISTORY_PREVIEW).map((r) => rcard(r, { client: false })).join("")}</div>
+          ${past.length > HISTORY_PREVIEW ? `<div class="mt"><button type="button" class="btn ghost small" id="chistorymore">Ver todos (${past.length})</button></div>` : ""}</section>` : ""}
         <section class="panel"><div class="panel-head"><h2>Cadastro</h2><span class="muted small">Salva sozinho</span></div>
           <div class="quiet-off">${clientForm(c)}</div></section>
       </div>
@@ -235,6 +237,10 @@ async function viewClient(_q, id, previousRoot = null) {
     await save({ [s.dataset.seg]: b.dataset.v });
     segOn(s, c[s.dataset.seg]);  // what the server has now, saved or not
   }));
+  $("#chistorymore")?.addEventListener("click", (e) => {
+    $("#chistoryrows").innerHTML = past.map((r) => rcard(r, { client: false })).join("");
+    e.currentTarget.parentElement.remove();
+  });
   $("#lifecycle")?.addEventListener("click", () => changeClientState(c, () => viewClient(_q, id, root)));
   bindCopy(app);
   loadClientMeta(c);
@@ -268,13 +274,11 @@ function changeClientState(c, refresh) {
   const inactive = c.state === "Encerrado";
   const verb = inactive ? "Reativar" : "Inativar";
   const m = $("#modal");
-  m.innerHTML = `<form class="panel" id="clientstate"><h2>${verb} ${esc(c.name)}?</h2>
+  const close = openModal(`<form class="panel" id="clientstate"><h2>${verb} ${esc(c.name)}?</h2>
     <p>${inactive ? "O cliente volta a receber novos pedidos e pode iniciar um novo ciclo de cobrança." : "Os pagamentos e todo o histórico ficam guardados. A cobrança atual é encerrada e novos trabalhos ficam bloqueados. Resolva antes as publicações agendadas. Anúncios na Meta continuam como estão."}</p>
-    <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Cancelar</button><button class="btn primary">${verb}</button></div></form>`;
-  m.hidden = false;
+    <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Cancelar</button><button class="btn primary">${verb}</button></div></form>`);
   const f = $("#clientstate");
   const go = $("button:not([data-a])", f);
-  const close = () => { m.hidden = true; m.innerHTML = ""; };
   go.focus();
   m.onclick = (e) => { if (e.target === m || e.target.dataset.a === "cancel") close(); };
   f.addEventListener("submit", async (e) => {
