@@ -84,3 +84,21 @@ def test_only_files_under_static_are_served():
         assert assets.content(f"nope-{i}.js") is None
     assert len(assets._kept) == kept  # a miss is not remembered, however many are asked for
     assert assets.content("vendor/qrcode.js").startswith(b"//")
+
+
+def test_tag_is_cached_until_a_file_changes(static, monkeypatch):
+    import hashlib
+
+    calls = 0
+    real_sha = hashlib.sha256
+
+    def counting(data=b""):
+        nonlocal calls
+        calls += 1
+        return real_sha(data)
+
+    monkeypatch.setattr(assets.hashlib, "sha256", counting)
+    first = assets.tag("vendor/qrcode.js")
+    assert assets.tag("vendor/qrcode.js") == first and calls == 1
+    (static / "vendor" / "qrcode.js").write_text("// changed\n")
+    assert assets.tag("vendor/qrcode.js") != first and calls == 2

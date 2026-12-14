@@ -97,6 +97,8 @@ class Push:
         self.key_file = Path(f"{store.path}.push-key")
         self._key: ec.EllipticCurvePrivateKey | None = None
         self._lock = threading.Lock()
+        self._queued: set[str] = set()
+        self._worker: threading.Thread | None = None
 
     # ---- the signing key ----------------------------------------------------------------
 
@@ -192,15 +194,39 @@ class Push:
         service no longer knows (404, 410: the app was removed, the permission taken back)
         is forgotten."""
         targets = self.store.push_targets(by)
-        if targets:
-            threading.Thread(target=self._send_all, args=(targets,), daemon=True).start()
+        if not targets:
+            return
+        with self._lock:
+            self._queued.update(targets)
+            if self._worker and self._worker.is_alive():
+                return
+            worker = threading.Thread(target=self._drain, name="push", daemon=True)
+            try:
+                worker.start()
+            except RuntimeError:
+                obs.event("push_failed", logging.WARNING, status=0)
+                return
+            self._worker = worker
+
+    def _drain(self) -> None:
+        while True:
+            with self._lock:
+                if not self._queued:
+                    self._worker = None
+                    return
+                targets = list(self._queued)
+                self._queued.clear()
+            self._send_all(targets)
 
     def _send_all(self, targets: list[str]) -> None:
         sent = gone = failed = 0
         for endpoint in targets:
             status = self.send(endpoint)
             if status in (404, 410):
-                self.store.push_forget(endpoint=endpoint)
+                try:
+                    self.store.push_forget(endpoint=endpoint)
+                except Exception as e:  # noqa: BLE001 - background thread must not crash
+                    obs.event("push_failed", logging.WARNING, error=type(e).__name__)
                 gone += 1
             elif 200 <= status < 300:
                 sent += 1

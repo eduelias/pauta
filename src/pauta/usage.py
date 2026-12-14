@@ -71,8 +71,6 @@ SCREENS = (
 )
 # phone/standalone/390x840/ios: form factor, installed or not, viewport (10 px), platform
 DEV = re.compile(r"^(phone|desktop)/(standalone|browser)/\d{2,4}x\d{2,4}/[a-z]{2,8}$")
-# the usage events that are "actions" in the report: not a screen, not a measurement
-MEASUREMENTS = ("app_open", "screen", "error_shown", "api_slow")
 REPEAT_WINDOW = 5 * 60  # seconds: the same step on 2+ requests of one client within this
 
 

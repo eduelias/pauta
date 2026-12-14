@@ -245,6 +245,9 @@ def test_results_falling_to_zero_at_the_same_spend_raise_the_volume_alert():
     # with more money in (spend up 40%) there is no cost per result to compare: said too
     more = {**gone, "text": "resultados caíram a zero com mais investimento"}
     assert overview.flags(client(total(7000, 50), before), TODAY) == [more]
+    # with less money in (spend down 20%, still above floor) zero results is still flagged
+    less = {**gone, "text": "resultados caíram a zero"}
+    assert overview.flags(client(total(4000, 50), before), TODAY) == [less]
     # one result left out of 250 rounds to -100% and is not zero: the cost alert says it
     few = overview.flags(client(total(7000, 50, 1, CHATS), total(5000, 50, 250, CHATS)), TODAY)
     assert [f["key"] for f in few] == ["cost"]

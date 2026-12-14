@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -85,18 +86,13 @@ def _rows(cur):
     return lambda values: Row(names, values)
 
 
-_TRANSLATED: dict[str, str] = {}
-
-
+@functools.lru_cache(maxsize=512)
 def translate(sql: str) -> str:
     """SQLite's placeholders and null-safe `IS ?` in psycopg's spelling; a literal % doubled."""
-    out = _TRANSLATED.get(sql)
-    if out is None:
-        out = sql.replace("%", "%%")
-        out = re.sub(r"\bIS NOT \?", "IS DISTINCT FROM ?", out)
-        out = re.sub(r"\bIS \?", "IS NOT DISTINCT FROM ?", out)
-        out = _TRANSLATED[sql] = out.replace("?", "%s")
-    return out
+    out = sql.replace("%", "%%")
+    out = re.sub(r"\bIS NOT \?", "IS DISTINCT FROM ?", out)
+    out = re.sub(r"\bIS \?", "IS NOT DISTINCT FROM ?", out)
+    return out.replace("?", "%s")
 
 
 class _BoolAsInt(Dumper):

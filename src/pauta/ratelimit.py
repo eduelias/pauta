@@ -42,8 +42,12 @@ class RateLimiter:
                 return max(1, int(q[0] + window - now) + 1)
             q.append(now)
             if len(self._hits) > 10000:  # a flood of addresses: forget the idle ones
-                for k in [k for k, v in self._hits.items() if not v or v[-1] <= now - window]:
+                for k in [
+                    k for k, v in self._hits.items() if not v or v[-1] <= now - self.limits[k[0]][1]
+                ]:
                     del self._hits[k]
+                while len(self._hits) > 10000:  # all active: cap memory by dropping oldest keys
+                    del self._hits[next(iter(self._hits))]
         return 0
 
     def reset(self) -> None:

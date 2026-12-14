@@ -115,7 +115,9 @@ function profilesPanel(doc, clients) {
 
 async function viewPublishing(query) {
   if (!pubVisible()) { location.hash = "#/"; return; }
+  const seq = LOADING ? NAV_SEQ : ++NAV_SEQ;
   const [doc, clients] = await Promise.all([api("GET", "/api/publishing"), api("GET", "/api/clients")]);
+  if (seq !== NAV_SEQ || !onScreen("#/publicacoes")) return;
   const back = query?.get("ig");  // the way back from Instagram's login
   if (back) {
     keepHash("#/publicacoes");

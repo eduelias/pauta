@@ -10,6 +10,26 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Segurança e sessões.** Registrar uma nova passkey agora falha se a conta saiu de todos os
+  aparelhos ou foi desativada no meio da etapa; links de mudança feitos no domínio antigo passam
+  a cair ao sair; `/api/invite/<token>` e `/api/move/<token>` entram no limite de taxa, e o
+  limitador respeita a janela de cada balde sem crescer sem limite.
+- **Publicações no Instagram.** Evita corrida entre o agendador e "Publicar agora", trata queda
+  de rede ou erro 5xx em `media_publish` (e estado `PUBLISHED` de vídeo) como resultado incerto
+  em vez de mandar tentar de novo, protege a exclusão durante o envio, rejeita JPEGs cortados no
+  meio e isola falhas por publicação no agendador.
+- **Integrações, backups e banco.** Gravação de tokens do OneDrive e da Meta passa a ocorrer sob
+  lock com arquivo temporário único; backups do SQLite agora gravam em `.tmp` antes de substituir
+  o destino; notificações push usam uma fila com thread única; consultas do Financeiro, Meta e
+  `insight(day)` foram otimizadas e o total em aberto arredondado em centavos; alerta de
+  resultados caindo a zero também dispara quando o investimento diminuiu.
+- **Telas e celular.** Corrigidos atrasos de rede que podiam trocar dados entre clientes ou
+  sobrescrever telas em Publicações, Campanhas e Financeiro; logo da Pauta volta a aparecer na
+  imagem copiada dos relatórios; Configurações e Publicações ficam acessíveis no celular (PWA);
+  tocar em uma notificação não foca mais uma aba de relatório público `/r/`.
+
 ## [1.22.2] - 2026-12-10
 
 ### Changed

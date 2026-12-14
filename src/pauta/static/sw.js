@@ -36,7 +36,8 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = (event.notification.data && event.notification.data.url) || "/";
   event.waitUntil((async () => {
-    const [tab] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const tabs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const tab = tabs.find((t) => !new URL(t.url).pathname.startsWith("/r/"));
     if (!tab) return self.clients.openWindow(url);
     tab.postMessage({ go: url.slice(1) });
     return tab.focus();

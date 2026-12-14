@@ -85,6 +85,7 @@ RATE_BUCKETS = {
 RATE_PATTERNS = (
     (re.compile(r"^/api/campaigns/\d{1,9}/links$"), "invite"),
     (re.compile(r"^(?:/api)?/r/"), "login"),
+    (re.compile(r"^/api/(?:invite|move)/"), "login"),
 )
 
 

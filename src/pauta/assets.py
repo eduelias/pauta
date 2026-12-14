@@ -95,8 +95,12 @@ def content(rel: str) -> bytes | None:
 
 def tag(rel: str) -> str:
     """The `?v=` of `/<rel>` as it is now; empty when there is no such file."""
-    body = content(rel)
-    return hashlib.sha256(body).hexdigest()[:12] if body is not None else ""
+
+    def make():
+        body = content(rel)
+        return hashlib.sha256(body).hexdigest()[:12] if body is not None else None
+
+    return _keep(("tag", rel), make) or ""
 
 
 def url(rel: str) -> str:
