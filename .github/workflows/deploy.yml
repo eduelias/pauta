@@ -47,7 +47,7 @@ jobs:
     steps:
       - name: du7 has the pauta-deploy this workflow needs
         run: |
-          sudo -n /usr/local/sbin/pauta-deploy --capabilities | grep -qx "pinned activate" || {
+          sudo -n /usr/local/sbin/pauta-deploy --capabilities | grep -qx "pinned activate postgres" || {
             echo "::error::du7 runs an older pauta-deploy: run deploy/provision-du7.sh there (deploy/README.md, Collaborators)"
             exit 1
           }

@@ -10,6 +10,10 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Fixed
+
+- A verificação do deploy exige a versão com suporte a Postgres.
+
 ## [1.23.0] - 2026-12-14
 
 ### Changed
