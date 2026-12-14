@@ -1,5 +1,5 @@
 """The account ↔ client mapping in the Store (decision 8, phase 2): rows survive Meta's list,
-auto-link by the client's `ad_account`, linking fills that field, suggestions by name, and
+explicit linking (never by the client's `ad_account`), suggestions by name, and
 the v7 → v8 migration."""
 
 import pytest
@@ -49,15 +49,15 @@ def test_sync_upserts_and_keeps_rows_no_longer_listed(store):
     assert len(rows["333"]["seen"]) == 19 and rows["333"]["seen"] > "2026-10"
 
 
-def test_sync_auto_links_by_the_clients_ad_account(store):
+def test_sync_never_links_unverified_ids_and_preserves_confirmed_links(store):
     bakery = store.save_client({"name": "Padaria", "ad_account": "act_222"})
     other = store.save_client({"name": "Outra", "ad_account": "222"})  # a copy-paste twin
     store.save_client({"name": "Sem conta"})
     store.sync_meta_accounts([CLINIC, BAKERY])
     rows = {r["id"]: r for r in store.meta_accounts()}
-    assert rows["222"]["client"] == {"id": bakery["id"], "name": "Padaria"}  # the first wins
+    assert rows["222"]["client"] is None
     assert rows["111"]["client"] is None
-    assert store.client(bakery["id"])["meta_accounts"] == [{"id": "222", "name": BAKERY["name"]}]
+    assert store.client(bakery["id"])["meta_accounts"] == []
     assert store.client(other["id"])["meta_accounts"] == []
     # an account already linked is never moved by a later sync
     store.link_meta_account("222", other["id"])
@@ -65,9 +65,8 @@ def test_sync_auto_links_by_the_clients_ad_account(store):
     assert store.meta_accounts()[1]["client"]["id"] == other["id"]
 
 
-def test_only_accounts_new_to_this_sync_link_themselves(store):
-    """Linking fills the client's ad_account with the id, so a later sync would see the
-    match again: an admin's unlink has to survive it. Only rows this sync inserted link."""
+def test_unlinks_survive_sync_and_new_matching_ids_stay_unlinked(store):
+    """References are never proof of ownership, whether the Meta account is new or known."""
     clinic = store.save_client({"name": "Clínica"})
     store.sync_meta_accounts([CLINIC])
     store.link_meta_account("111", clinic["id"])
@@ -77,19 +76,19 @@ def test_only_accounts_new_to_this_sync_link_themselves(store):
     assert store.meta_accounts()[0]["client"] is None
     # a row that already existed, unlinked, is never linked by a client made afterwards...
     store.save_client({"name": "Nova", "ad_account": "222"})
-    store.sync_meta_accounts([CLINIC, BAKERY])  # the bakery is new now: it links
+    store.sync_meta_accounts([CLINIC, BAKERY])
     rows = {r["id"]: r for r in store.meta_accounts()}
-    assert rows["111"]["client"] is None and rows["222"]["client"]["name"] == "Nova"
+    assert rows["111"]["client"] is None and rows["222"]["client"] is None
     store.link_meta_account("222", None)
     store.save_client({"name": "Outra", "ad_account": "111"})
     store.sync_meta_accounts([CLINIC, BAKERY])
     rows = {r["id"]: r for r in store.meta_accounts()}
     assert rows["111"]["client"] is None and rows["222"]["client"] is None
-    # ...while a brand-new account whose id matches still does
+    # ...and a brand-new account whose id matches also stays unlinked
     store.save_client({"name": "Terceira", "ad_account": "act_333"})
     store.sync_meta_accounts([CLINIC, BAKERY, {"id": "333", "name": "Terceira Ads"}])
     rows = {r["id"]: r for r in store.meta_accounts()}
-    assert rows["333"]["client"]["name"] == "Terceira" and rows["111"]["client"] is None
+    assert rows["333"]["client"] is None and rows["111"]["client"] is None
 
 
 def test_link_fills_an_empty_ad_account_and_unlink_keeps_it(store):

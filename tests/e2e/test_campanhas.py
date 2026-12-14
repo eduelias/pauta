@@ -66,7 +66,7 @@ def join(page, base, token, name):
 @pytest.fixture()
 def synced(live, device, meta):
     """Renato (admin) signed in, Meta connected through its login, both accounts linked to
-    their clients by ad_account, one sync done with the real date."""
+    their clients explicitly, one sync done with the real date."""
     base, auth, store = live
     clinic = store.save_client({"name": "Clínica Bem Estar", "ad_account": "111"})
     bakery = store.save_client({"name": "Padaria Trigo de Ouro", "ad_account": "222"})
@@ -77,7 +77,9 @@ def synced(live, device, meta):
     page.goto(f"{base}/#/configuracoes")
     page.locator("#meta").get_by_role("button", name="Conectar Meta").click()
     expect(page.locator("#toast")).to_have_text("Meta conectada")
-    expect(page.locator("#metaaccounts tbody tr")).to_have_count(2)  # the read linked them
+    expect(page.locator("#metaaccounts tbody tr")).to_have_count(2)
+    store.link_meta_account("111", clinic["id"])
+    store.link_meta_account("222", bakery["id"])
     out = sync.run(store, meta, days=sync.HOURLY_DAYS)  # "today" is the accounts' own day
     assert out["accounts"] == 2 and out["campaigns_new"] == 3, out
     return base, store, laptop, clinic, bakery
@@ -470,8 +472,8 @@ def test_client_with_a_linked_account_and_no_campaigns(live, device, meta, fake_
     blocks with campaigns show the account's balance under the name."""
     base, auth, store = live
     fake_meta.accounts.append(EMPTY_ACCOUNT)
-    store.save_client({"name": "Clínica Bem Estar", "ad_account": "111"})
-    store.save_client({"name": "Estúdio Pilates Leve", "ad_account": "555"})
+    clinic = store.save_client({"name": "Clínica Bem Estar", "ad_account": "111"})
+    studio = store.save_client({"name": "Estúdio Pilates Leve", "ad_account": "555"})
     store.save_client({"name": "Sem conta"})
     token, _ = auth.create_invite(admin=True)
     page = device(timezone_id=TZ).page
@@ -480,6 +482,8 @@ def test_client_with_a_linked_account_and_no_campaigns(live, device, meta, fake_
     page.locator("#meta").get_by_role("button", name="Conectar Meta").click()
     expect(page.locator("#toast")).to_have_text("Meta conectada")
     expect(page.locator("#metaaccounts tbody tr")).to_have_count(3)
+    store.link_meta_account("111", clinic["id"])
+    store.link_meta_account("555", studio["id"])
     out = sync.run(store, meta, days=sync.HOURLY_DAYS)
     assert out["campaigns_new"] == 2 and out["errors"] == [], out
     page.goto(f"{base}/#/campanhas?p=this_month")
@@ -660,7 +664,7 @@ def test_balance_refused_says_what_to_do(synced, fake_meta):
 
 def test_phone_tab_and_tiles(live, device, meta):
     base, auth, store = live
-    store.save_client({"name": "Clínica Bem Estar", "ad_account": "111"})
+    clinic = store.save_client({"name": "Clínica Bem Estar", "ad_account": "111"})
     token, _ = auth.create_invite(admin=True)
     page = device(**PHONE, timezone_id=TZ).page
     join(page, base, token, "Piero Sales")
@@ -673,6 +677,7 @@ def test_phone_tab_and_tiles(live, device, meta):
     page.locator("#meta").get_by_role("button", name="Conectar Meta").click()
     expect(page.locator("#toast")).to_have_text("Meta conectada")
     expect(page.locator("#metaaccounts tbody tr")).to_have_count(2)
+    store.link_meta_account("111", clinic["id"])
     sync.run(store, meta, days=sync.HOURLY_DAYS)
     tab.click()
     expect(page.locator(".cblock")).to_have_count(1)

@@ -159,6 +159,9 @@ no seller. The **owner** is Du7's owner, who operates Pauta.
   links and suggestions. A seller-supplied ID is an unverified reference, never proof of access.
 - Sellers edit briefing fields only while a request is `todo`; execution stays with staff.
   Financeiro is denied; Publicações is read-only for assigned clients.
+- Removing or transferring seller access revokes all existing public report links for that
+  client in the same transaction (owner approved during implementation, 2026-12-14).
+  Adding a seller without removing anyone preserves links; fresh staff-issued links work.
 - Defer staff-responsibility assignments, the staff "Meus" filter, bulk reassignment,
   release channels, ORM work and adapter removal. Per-client seller assignment stays in scope.
 - Database/Store tests are the first approved test boundaries. Route inventory, external-action
@@ -172,7 +175,7 @@ and commenting after work starts need their own subsequent vertical slices.
 
 The numbered questions below retain the original drafting context; these approved decisions
 supersede their defaults where they differ. Public-link revocation on reassignment still needs
-an explicit rule before that feature is enabled.
+an explicit rule before that feature is enabled (now resolved by the approval above).
 
 #### Second development slice — invitations and HTTP boundaries, 2026-12-14
 
@@ -217,6 +220,47 @@ Meta cache callbacks; file/report/push/usage grants and external-action checks; 
 targeting; comments after work starts; full seller UI restrictions and browser coverage;
 cross-tenant HTTP boundary coverage; public-link reassignment policy; and a fresh security
 review of the complete feature. This slice is not release-ready seller support.
+
+#### Third development slice — staff assignment and explicit linking, 2026-12-14
+
+- Checkpoint of the second slice: `eecff07`. Seller onboarding remains source-gated off.
+- Staff manage per-client seller access at `GET/PUT /api/clients/{id}/sellers`.
+  Adding access requires confirmation of full history; the submitted `expected` assignment
+  set must match the locked client, preventing a stale form overwriting a newer assignment.
+  Only active seller memberships in this tenant may be added. Removing any seller revokes
+  every public report link for the client atomically. Adding access or saving unchanged
+  assignments preserves existing links.
+- The client page has explicit partner-access and Meta-account sections, using the existing
+  light/dark controls, keyboard-accessible confirmation dialogs and mobile layout. Staff
+  can list available/unlinked accounts at `GET /api/clients/{id}/meta-accounts`, and link or
+  unlink one with `PUT /api/clients/{id}/meta-accounts/{account}`. Linking requires a separate
+  full-campaign-history confirmation; accounts already linked elsewhere are refused.
+  Connecting/disconnecting portfolios remains admin-only.
+- `sync_meta_accounts` no longer creates ID-based links. Confirmed links and name suggestions
+  survive; `client.ad_account` remains an unverified reference. Tests that previously relied
+  on auto-linking now explicitly establish their links.
+- Both the new client action and the existing admin action use `link_meta_account`: all
+  historical campaigns (also ended/skipped and absent from a later Meta response) move in
+  the same transaction, cross-client request pointers are cleared, and report links for
+  moved campaigns are revoked. Unlinking detaches history; a client-scoped unlink of an
+  already-free account is a no-op, preserving legacy history until explicit confirmation.
+- Linking and sync serialize on the ad-account row. Report creation and request-to-campaign
+  linking lock the campaign before checking its current client. Report creation also locks
+  that client, serializing against assignment removal. Sync refuses inconsistent legacy
+  campaign ownership until staff explicitly reconfirms the account link; it never silently
+  moves history. Regression tests exercise these races and their refusals.
+- `/security-review` identified concurrency gaps in report creation and request association,
+  plus the already-free unlink case. These were reproduced and fixed with regression tests.
+  The final read-only follow-up reported no high-confidence finding, but did not execute
+  tests or review every test line. Repository verification is run separately.
+
+Remaining rollout gates after this slice: explicit tenant-system scope for Meta cache
+callbacks; file/report/push/usage grants and external-action checks; notification targeting;
+comments after work starts; full seller UI restrictions and browser coverage; cross-tenant
+HTTP inventory coverage; seller-readable settings audit; CODEOWNERS review; and a fresh
+security review of the complete feature. The new linking picker uses the stored account
+inventory: an admin refreshes Meta to discover accounts not seen yet. This is still partial
+development support, not seller rollout.
 
 1.  **Does any seller expect a second person in Pauta?** The assignment table allows
     two seller accounts on the same clients. To ask the seller programme's owner.

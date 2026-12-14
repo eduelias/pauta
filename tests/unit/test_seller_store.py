@@ -1,6 +1,7 @@
 """Seller permissions at the database and Store boundary, before onboarding is enabled."""
 
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from threading import Barrier
 
 import pytest
@@ -231,3 +232,158 @@ def test_seller_helper_is_not_public_and_cannot_be_redirected(store, sellers):
             "SELECT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a "
             "WHERE p.oid='t1.my_clients()'::regprocedure AND a.grantee=0)"
         ).fetchone()[0]
+
+
+def test_concurrent_staff_assignments_do_not_overwrite_unseen_access(store, sellers):
+    a, b, _, _, house = sellers
+    gate = Barrier(2)
+
+    def assign(account):
+        with acting(Scope(1, role="staff")):
+            gate.wait(timeout=5)
+            try:
+                store.set_client_sellers(
+                    house["id"],
+                    {
+                        "accounts": [account],
+                        "expected": [],
+                        "confirm_history": True,
+                    },
+                    None,
+                )
+                return account
+            except Invalid:
+                return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(assign, [a.account, b.account]))
+    winner = [aid for aid in results if aid is not None]
+    assert len(winner) == 1
+    assert [s["id"] for s in store.client_sellers(house["id"])["assigned"]] == winner
+
+
+def test_assignment_failure_rolls_back_grants_and_cannot_use_another_tenant_member(store, sellers):
+    a, b, own, _, _ = sellers
+    foreign = pg.member("Other tenant seller")
+    with pg.control() as db:
+        db.execute("INSERT INTO tenant(id,name) VALUES (2,'Other') ON CONFLICT DO NOTHING")
+        db.execute("UPDATE membership SET tenant=2,role='seller' WHERE account=?", (foreign,))
+    body = {"accounts": [b.account, foreign], "expected": [a.account], "confirm_history": True}
+    with acting(Scope(1, role="staff")), pytest.raises(Invalid):
+        store.set_client_sellers(own["id"], body, None)
+    assert [s["id"] for s in store.client_sellers(own["id"])["assigned"]] == [a.account]
+    with acting(a), pytest.raises(Denied):
+        store.set_client_sellers(own["id"], body, a.account)
+    with acting(a), pytest.raises(Denied):
+        store.client_sellers(own["id"])
+
+
+def test_report_creation_waits_for_a_campaign_move(store, sellers):
+    a, b, own, other, _ = sellers
+    with store.db() as db:
+        kid = db.execute(
+            "INSERT INTO campaign(client,name) VALUES (?,'Moving') RETURNING id", (own["id"],)
+        ).fetchone()[0]
+    started = Barrier(2)
+
+    def report():
+        with acting(Scope(1, role="staff")):
+            started.wait(timeout=5)
+            return store.create_report_link(kid, "2026-01-01", "2026-01-02", ["spend"], None)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with store.db() as db:
+            # A campaign move in flight: a report must not observe its old client mid-move.
+            db.execute("UPDATE campaign SET client=? WHERE id=?", (other["id"], kid))
+            future = pool.submit(report)
+            started.wait(timeout=5)
+            with pytest.raises(FutureTimeout):
+                future.result(timeout=0.3)
+        link = future.result(timeout=5)
+    with acting(a):
+        assert store.report_link(link["token"]) is None
+    with acting(b):
+        assert store.report_link(link["token"])["live"]
+
+
+def test_two_staff_cannot_claim_the_same_available_meta_account(store, sellers):
+    _, _, own, other, _ = sellers
+    store.sync_meta_accounts([{"id": "123", "name": "Available"}])
+    gate = Barrier(2)
+
+    def claim(cid):
+        with acting(Scope(1, role="staff")):
+            gate.wait(timeout=5)
+            try:
+                store.link_meta_account("123", cid, for_client=cid)
+                return cid
+            except Invalid:
+                return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(claim, [own["id"], other["id"]]))
+    winner = [cid for cid in results if cid is not None]
+    assert len(winner) == 1
+    assert store.meta_accounts()[0]["client"]["id"] == winner[0]
+
+
+def test_unlinking_an_already_free_account_does_not_detach_legacy_history(store, sellers):
+    _, _, own, other, _ = sellers
+    store.sync_meta_accounts([{"id": "123", "name": "Legacy"}])
+    with store.db() as db:
+        kid = db.execute(
+            "INSERT INTO campaign(client,account_id,name) VALUES (?,'123','Legacy') RETURNING id",
+            (other["id"],),
+        ).fetchone()[0]
+    link = store.create_report_link(kid, "2026-01-01", "2026-01-02", ["spend"], None)
+    store.link_meta_account("123", None, for_client=own["id"])
+    assert store.campaign(kid)["client"] == other["id"]
+    assert store.report_link(link["token"])["live"]
+
+
+def test_request_link_waits_for_move_and_rechecks_client(store, sellers):
+    _, _, own, other, _ = sellers
+    request = store.create_request({"client": own["id"], "what": "Old request"}, None)
+    with store.db() as db:
+        kid = db.execute(
+            "INSERT INTO campaign(client,name) VALUES (?,'Moving') RETURNING id", (own["id"],)
+        ).fetchone()[0]
+    gate = Barrier(2)
+
+    def link():
+        with acting(Scope(1, role="staff")):
+            gate.wait(timeout=5)
+            return store.link_campaign_request(kid, request["id"])
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with store.db() as db:
+            db.execute("UPDATE campaign SET client=? WHERE id=?", (other["id"], kid))
+            future = pool.submit(link)
+            gate.wait(timeout=5)
+            with pytest.raises(FutureTimeout):
+                future.result(timeout=0.3)
+        with pytest.raises(Invalid):
+            future.result(timeout=5)
+    assert store.campaign(kid)["request"] is None
+
+
+def test_sync_refuses_legacy_cross_client_drift_until_staff_confirms_link(store, sellers):
+    _, _, own, other, _ = sellers
+    store.sync_meta_accounts([{"id": "123", "name": "Account"}])
+    store.link_meta_account("123", own["id"])
+    with store.db() as db:
+        kid = db.execute(
+            "INSERT INTO campaign(client,account_id,meta_id,name) "
+            "VALUES (?,'123','123456','Legacy') RETURNING id",
+            (other["id"],),
+        ).fetchone()[0]
+    link = store.create_report_link(kid, "2026-01-01", "2026-01-02", ["spend"], None)
+    metas = [{"id": "123456", "effective_status": "ACTIVE"}]
+    with pytest.raises(Invalid):
+        store.sync_campaigns("123", metas, "2026-12-14")
+    assert store.campaign(kid)["client"] == other["id"]
+    assert store.report_link(link["token"])["live"]
+    store.link_meta_account("123", own["id"])
+    assert not store.report_link(link["token"])["live"]
+    store.sync_campaigns("123", metas, "2026-12-14")
+    assert store.campaign(kid)["client"] == own["id"]

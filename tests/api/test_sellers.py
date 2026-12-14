@@ -367,3 +367,121 @@ def test_assignment_removal_and_membership_disable_take_effect_on_next_request(s
     assert call(f"{base}/api/members/{aid}", {"disabled": True}, admin, "PATCH")[0] == 200
     assert call(f"{base}/api/boot", cookie=a)[0] == 401
     assert call(f"{base}/api/boot", cookie=b)[0] == 200
+
+
+def test_seller_reference_never_claims_a_new_meta_account(sellers, store):
+    base, _, _, (a, _), clients, _ = sellers
+    assert (
+        call(f"{base}/api/clients/{clients[0]['id']}", {"ad_account": "act_123"}, a, "PATCH")[0]
+        == 200
+    )
+    store.sync_meta_accounts([{"id": "123", "name": "Private account"}])
+    assert store.meta_accounts()[0]["client"] is None
+    assert call(f"{base}/api/clients/{clients[0]['id']}", cookie=a)[1]["meta_accounts"] == []
+
+
+def test_staff_assigns_full_history_and_transfer_revokes_public_links(sellers, store):
+    base, _, staff, (a, b), clients, requests = sellers
+    aid = call(f"{base}/api/me", cookie=a)[1]["account"]
+    bid = call(f"{base}/api/me", cookie=b)[1]["account"]
+    cid = clients[2]["id"]
+    url = f"{base}/api/clients/{cid}/sellers"
+    status, access, _ = call(url, cookie=staff)
+    assert status == 200 and access["assigned"] == []
+    assert {s["id"] for s in access["available"]} == {aid, bid}
+    body = {"accounts": [aid], "expected": [], "confirm_history": True}
+    assert call(url, {**body, "confirm_history": False}, staff, "PUT")[0] == 400
+    assert call(url, body, staff, "PUT")[0] == 200
+    assert call(f"{base}/api/requests/{requests[2]['id']}", cookie=a)[0] == 200
+    assert call(f"{base}/api/requests/{requests[2]['id']}", cookie=b)[0] == 404
+    with store.db() as db:
+        kid = db.execute(
+            "INSERT INTO campaign(client,name) VALUES (?,?) RETURNING id", (cid, "House history")
+        ).fetchone()[0]
+    link = store.create_report_link(kid, "2026-01-01", "2026-01-02", ["spend"], None)
+    # Idempotence and adding another seller do not revoke anyone's access.
+    assert call(url, {**body, "expected": [aid]}, staff, "PUT")[0] == 200
+    assert call(f"{base}/api/r/{link['token']}")[0] == 200
+    assert call(url, {**body, "accounts": [aid, bid], "expected": [aid]}, staff, "PUT")[0] == 200
+    assert call(f"{base}/api/r/{link['token']}")[0] == 200
+    # A stale form cannot silently replace a newer assignment.
+    assert call(url, {**body, "accounts": [bid], "expected": [aid]}, staff, "PUT")[0] == 400
+    status, changed, _ = call(
+        url, {**body, "accounts": [bid], "expected": [aid, bid]}, staff, "PUT"
+    )
+    assert status == 200 and [s["id"] for s in changed["assigned"]] == [bid]
+    assert call(f"{base}/api/requests/{requests[2]['id']}", cookie=a)[0] == 404
+    assert call(f"{base}/api/requests/{requests[2]['id']}", cookie=b)[0] == 200
+    assert call(f"{base}/api/r/{link['token']}")[0] == 404
+    fresh = store.create_report_link(kid, "2026-01-01", "2026-01-02", ["spend"], None)
+    assert fresh["token"] != link["token"]
+    assert call(url, {"accounts": [], "expected": [bid]}, staff, "PUT")[0] == 200
+    assert call(f"{base}/api/r/{fresh['token']}")[0] == 404
+
+
+def test_assignment_rejects_sellers_invalid_members_and_unconfirmed_history(sellers):
+    base, admin, staff, (a, b), clients, _ = sellers
+    aid = call(f"{base}/api/me", cookie=a)[1]["account"]
+    bid = call(f"{base}/api/me", cookie=b)[1]["account"]
+    sid = call(f"{base}/api/me", cookie=staff)[1]["account"]
+    url = f"{base}/api/clients/{clients[0]['id']}/sellers"
+    body = {"accounts": [bid], "expected": [aid], "confirm_history": True}
+    for cookie in (a, b):
+        assert call(url, cookie=cookie)[0] == 403
+        assert call(url, body, cookie, "PUT")[0] == 403
+    for bad in ([sid], [999999], [True], ["3"], [bid, bid], "3", None):
+        assert call(url, {**body, "accounts": bad}, staff, "PUT")[0] == 400
+    assert call(f"{base}/api/members/{bid}", {"disabled": True}, admin, "PATCH")[0] == 200
+    assert call(url, body, staff, "PUT")[0] == 400
+    assert [s["id"] for s in call(url, cookie=staff)[1]["assigned"]] == [aid]
+    assert call(f"{base}/api/clients/999999/sellers", cookie=staff)[0] == 404
+
+
+def test_staff_links_available_meta_account_with_all_history_and_unlinks_safely(sellers, store):
+    base, admin, staff, (a, b), clients, requests = sellers
+    store.sync_meta_accounts(
+        [{"id": "123", "name": "Alpha Ads"}, {"id": "456", "name": "Beta Ads"}]
+    )
+    store.link_meta_account("456", clients[1]["id"])
+    with store.db() as db:
+        kid = db.execute(
+            "INSERT INTO campaign(client,account_id,meta_id,name,request,state) "
+            "VALUES (?,'123','123456','Old campaign',?,'ended') RETURNING id",
+            (clients[1]["id"], requests[1]["id"]),
+        ).fetchone()[0]
+        db.execute(
+            "INSERT INTO insight(meta_id,day,spend_cents,fetched) "
+            "VALUES ('123456','2026-01-01',123,'now')"
+        )
+    link = store.create_report_link(kid, "2026-01-01", "2026-01-02", ["spend"], None)
+    url = f"{base}/api/clients/{clients[0]['id']}/meta-accounts"
+    status, doc, _ = call(url, cookie=staff)
+    assert status == 200 and doc["linked"] == []
+    assert [r["id"] for r in doc["available"]] == ["123"]
+    for cookie in (a, b):
+        assert call(url, cookie=cookie)[0] == 403
+        assert (
+            call(f"{url}/123", {"linked": True, "confirm_history": True}, cookie, "PUT")[0] == 403
+        )
+    assert call(f"{url}/123", {"linked": True}, staff, "PUT")[0] == 400
+    assert call(f"{url}/456", {"linked": True, "confirm_history": True}, staff, "PUT")[0] == 400
+    assert call(f"{url}/123", {"linked": True, "confirm_history": True}, staff, "PUT")[0] == 200
+    mine = call(f"{base}/api/campaigns/{kid}?since=2026-01-01&until=2026-01-02", cookie=a)
+    assert mine[0] == 200 and mine[1]["campaign"]["spend_cents"] == 123
+    assert mine[1]["campaign"]["request"] is None
+    assert call(f"{base}/api/campaigns/{kid}", cookie=b)[0] == 404
+    assert call(f"{base}/api/r/{link['token']}")[0] == 404
+    fresh = store.create_report_link(kid, "2026-01-01", "2026-01-02", ["spend"], None)
+    # Repeating the current link preserves newly created links and the campaign history.
+    assert call(f"{url}/123", {"linked": True, "confirm_history": True}, staff, "PUT")[0] == 200
+    assert call(f"{base}/api/r/{fresh['token']}")[0] == 200
+    assert call(f"{url}/123", {"linked": False}, staff, "PUT")[0] == 200
+    assert call(f"{base}/api/campaigns/{kid}", cookie=a)[0] == 404
+    assert call(f"{base}/api/r/{fresh['token']}")[0] == 404
+    # The old admin action must use the same historical association rules.
+    assert (
+        call(f"{base}/api/meta/accounts/123", {"client": clients[1]["id"]}, admin, "PATCH")[0]
+        == 200
+    )
+    assert call(f"{base}/api/campaigns/{kid}", cookie=b)[0] == 200
+    assert call(f"{base}/api/meta/connect", {}, staff)[0] == 403

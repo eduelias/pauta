@@ -143,7 +143,7 @@ function clientForm(c = {}) {
     <div class="field"><label>Cliente desde</label><input class="input" type="date" name="since" data-f="since" value="${esc(c.since || "")}"></div>
     <div class="field"><label>Contato no cliente</label><input class="input" name="contact" data-f="contact" value="${esc(c.contact || "")}" placeholder="Nome de quem fala com a gente"></div>
     <div class="field"><label>Instagram / página</label><input class="input" name="instagram" data-f="instagram" value="${esc(c.instagram || "")}" placeholder="@perfil"></div>
-    <div class="field"><label>ID da conta de anúncios</label><input class="input" name="ad_account" data-f="ad_account" value="${esc(c.ad_account || "")}" placeholder="1234567890"></div>
+    <div class="field"><label>ID da conta de anúncios</label><input class="input" name="ad_account" data-f="ad_account" value="${esc(c.ad_account || "")}" placeholder="1234567890"><span class="hint">Referência informada; não vincula a conta da Meta.</span></div>
     <div class="field wide"><label>Link da página de anúncios</label><input class="input" name="ads_page" data-f="ads_page" value="${esc(c.ads_page || "")}" placeholder="https://www.facebook.com/ads/library/…"></div>
     <div class="field"><label>Acesso à conta</label>${seg("access", o.access, c.access || "Pendente")}</div>
     <div class="field"><label>Situação</label>${seg("state", o.state, c.state || "Ativo")}</div>
@@ -199,6 +199,7 @@ async function viewClient(_q, id) {
       </div>
       <aside><div class="panel clientbox"><div class="panel-head"><h3>Atalhos</h3></div>${clientRows(c)}</div>
         <div id="clientmeta"></div>
+        ${ME.is_seller ? "" : '<section class="panel mt" id="clientsellers"></section><section class="panel mt" id="clientlinks"></section>'}
         <div id="paybox">${payBox(c)}</div>
         ${ME.is_admin ? `<div class="mt"><button class="btn ghost danger" id="del">${icon("trash")}Excluir cliente</button></div>` : ""}</aside>
     </div></div>`;
@@ -233,7 +234,67 @@ async function viewClient(_q, id) {
   $("#del")?.addEventListener("click", () => deleteClient(c));
   bindCopy(app);
   loadClientMeta(c);
+  if (!ME.is_seller) loadClientAccess(c).catch((e) => toast(e.message, true));
   clientSummary(c, readPeriod(new URLSearchParams())).catch((e) => toast(e.message, true));
+}
+
+// Access is explicit rather than autosaved: both actions can expose existing history.
+async function loadClientAccess(c) {
+  const sellersBox = $("#clientsellers"), linksBox = $("#clientlinks");
+  const [access, accounts] = await Promise.all([
+    api("GET", `/api/clients/${c.id}/sellers`),
+    api("GET", `/api/clients/${c.id}/meta-accounts`),
+  ]);
+  if (!sellersBox?.isConnected || !linksBox?.isConnected) return;
+  const assigned = access.assigned.map((s) => s.id);
+  const people = [...access.available, ...access.assigned.filter((s) => !access.available.some((a) => a.id === s.id))];
+  sellersBox.innerHTML = `<h3>Acesso de parceiros</h3><p class="muted small">Quem pode acompanhar este cliente e todo o histórico dele.</p>
+    <form id="selleraccess">${people.length ? people.map((s) => `<label class="row-gap mt"><input type="checkbox" name="seller" value="${s.id}" ${assigned.includes(s.id) ? "checked" : ""}>${esc(s.name || "Acesso encerrado")}${access.available.some((a) => a.id === s.id) ? "" : " (indisponível)"}</label>`).join("") : '<p class="muted small">Nenhum parceiro disponível nesta equipe.</p>'}
+    ${people.length ? '<button class="btn mt" type="submit">Salvar acesso</button>' : ""}</form>`;
+  $("#selleraccess").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const selected = $$('#selleraccess input:checked').map((el) => Number(el.value));
+    const removed = assigned.some((id) => !selected.includes(id));
+    confirmClientAccess("Alterar acesso de parceiros?", `Os parceiros selecionados terão acesso a todo o histórico deste cliente, incluindo pedidos, comentários, arquivos e campanhas.${removed ? " Os links públicos de relatórios deste cliente serão revogados ao remover o acesso de um parceiro." : ""}`, "Confirmar acesso", async () => {
+      await api("PUT", `/api/clients/${c.id}/sellers`, { accounts: selected, expected: assigned, confirm_history: true });
+      toast("Acesso salvo");
+      if (sellersBox.isConnected) await loadClientAccess(c);
+    });
+  });
+  linksBox.innerHTML = `<h3>Contas vinculadas</h3><p class="muted small">O vínculo inclui o histórico de campanhas da conta. O ID no cadastro é só uma referência.</p>
+    ${accounts.linked.map((a) => `<div class="metaacc"><b>${esc(a.name)}</b><div class="muted small">${esc(a.id)}</div><button class="btn ghost mt" data-unlink="${esc(a.id)}" aria-label="Desvincular ${esc(a.name)}">Desvincular</button></div>`).join("") || '<p class="muted small">Nenhuma conta vinculada.</p>'}
+    ${accounts.available.length ? `<form id="metalink"><label class="field" for="availableaccount">Conta disponível</label><select class="input" id="availableaccount" required><option value="">Escolha uma conta</option>${accounts.available.map((a) => `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.id)})</option>`).join("")}</select><button class="btn mt" type="submit">Vincular conta</button></form>` : '<p class="muted small">Nenhuma conta disponível. Um administrador pode atualizar as contas em Configurações → Meta.</p>'}`;
+  const link = (aid, linked) => confirmClientAccess(linked ? "Vincular conta da Meta?" : "Desvincular conta da Meta?",
+    linked ? "Todo o histórico de campanhas desta conta ficará disponível neste cliente, inclusive para os parceiros com acesso. Confirme que a conta pertence a este cliente."
+      : "As campanhas desta conta deixarão de aparecer neste cliente. Os links públicos dos relatórios dessas campanhas serão revogados. Nada muda na Meta.",
+    linked ? "Confirmar vínculo" : "Confirmar desvínculo", async () => {
+      await api("PUT", `/api/clients/${c.id}/meta-accounts/${aid}`, { linked, confirm_history: true });
+      toast(linked ? "Conta vinculada" : "Conta desvinculada");
+      if (linksBox.isConnected) { await loadClientAccess(c); loadClientMeta(c); clientSummary(c, readPeriod(new URLSearchParams())).catch((e) => toast(e.message, true)); }
+    });
+  $("#metalink")?.addEventListener("submit", (e) => { e.preventDefault(); link($("#availableaccount").value, true); });
+  $$('[data-unlink]', linksBox).forEach((b) => b.addEventListener("click", () => link(b.dataset.unlink, false)));
+}
+
+function confirmClientAccess(title, text, action, save) {
+  const modal = $("#modal"), previous = document.activeElement;
+  modal.innerHTML = `<form class="panel" role="dialog" aria-modal="true" aria-labelledby="access-title"><h2 id="access-title">${esc(title)}</h2><p>${esc(text)}</p><div class="actions"><button class="btn ghost" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit">${esc(action)}</button></div></form>`;
+  modal.hidden = false;
+  const form = $("form", modal), cancel = $('[data-cancel]', modal), go = $('[type=submit]', modal);
+  const close = () => { modal.hidden = true; modal.innerHTML = ""; previous?.focus(); };
+  cancel.focus();
+  cancel.onclick = close;
+  form.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !go.disabled) { e.preventDefault(); close(); }
+    if (e.key === "Tab") { e.preventDefault(); (document.activeElement === cancel ? go : cancel).focus(); }
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (go.disabled) return;
+    go.disabled = cancel.disabled = true;
+    try { await save(); close(); }
+    catch (err) { toast(err.message, true); go.disabled = cancel.disabled = false; }
+  });
 }
 
 // Resumo do período: what was done for the client and what came of it, for a renewal talk.

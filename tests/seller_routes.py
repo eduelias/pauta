@@ -87,6 +87,10 @@ BRIEFING = [
 
 # Refused in this slice. Upload/share/report/push/usage await their own tested grants.
 REFUSED = [
+    ("GET", f"/api/clients/{ID}/meta-accounts"),
+    ("PUT", f"/api/clients/{ID}/meta-accounts/([0-9]{{3,20}})"),
+    ("GET", f"/api/clients/{ID}/sellers"),
+    ("PUT", f"/api/clients/{ID}/sellers"),
     ("GET", "/api/finance"),
     ("PATCH", f"/api/clients/{ID}/billing"),
     ("POST", f"/api/clients/{ID}/payments"),

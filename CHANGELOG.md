@@ -18,6 +18,10 @@ come along, so their headings below have no links.
 - **Preparação dos convites de parceiros.** Cadastro por passkey e limites das rotas têm
   testes de acesso, incluindo arquivos e publicações. O acesso real continua bloqueado
   enquanto vínculos Meta, notificações e ajustes das telas não estiverem prontos.
+- A página do cliente permite à equipe atribuir parceiros com confirmação de acesso ao
+  histórico e vincular contas de anúncios explicitamente. Remover o acesso de um parceiro
+  revoga os links públicos dos relatórios do cliente. O ID informado no cadastro não cria
+  mais vínculos automáticos; vínculos confirmados e sugestões são preservados.
 
 ## [1.23.2] - 2026-12-14
 

@@ -606,6 +606,60 @@ class Store:
 
     # ---- clients ----------------------------------------------------------------------------
 
+    def client_sellers(self, cid: int) -> dict:
+        with self.db() as db:
+            if not db.execute("SELECT 1 FROM client WHERE id=?", (cid,)).fetchone():
+                raise NotFound("cliente não encontrado")
+            assigned = db.execute(
+                "SELECT s.account AS id, a.name, a.disabled FROM assignment s "
+                "LEFT JOIN account a ON a.id=s.account WHERE s.client=? ORDER BY s.account",
+                (cid,),
+            ).fetchall()
+            available = db.execute(
+                "SELECT id, name FROM account WHERE role='seller' AND disabled=0 ORDER BY id"
+            ).fetchall()
+        return {"assigned": [dict(r) for r in assigned], "available": [dict(r) for r in available]}
+
+    def set_client_sellers(self, cid: int, data: dict, by: int | None) -> dict:
+        accounts, expected = data.get("accounts"), data.get("expected")
+        for ids in (accounts, expected):
+            if (
+                not isinstance(ids, list)
+                or len(ids) > 100
+                or any(type(i) is not int or i <= 0 for i in ids)
+                or len(ids) != len(set(ids))
+            ):
+                raise Invalid("informe os vendedores e a atribuição atual")
+        with self.db() as db:
+            if not db.execute("SELECT 1 FROM client WHERE id=? FOR UPDATE", (cid,)).fetchone():
+                raise NotFound("cliente não encontrado")
+            before = {
+                r[0] for r in db.execute("SELECT account FROM assignment WHERE client=?", (cid,))
+            }
+            if before != set(expected):
+                raise Invalid("a atribuição mudou; atualize a página antes de salvar")
+            added, removed = set(accounts) - before, before - set(accounts)
+            if added and data.get("confirm_history") is not True:
+                raise Invalid("confirme o acesso a todo o histórico do cliente")
+            for aid in sorted(added):
+                if not db.execute(
+                    "SELECT 1 FROM account WHERE id=? AND role='seller' AND disabled=0", (aid,)
+                ).fetchone():
+                    raise Invalid("vendedor indisponível nesta equipe")
+                db.execute(
+                    "INSERT INTO assignment(account,client,by) VALUES (?,?,?)", (aid, cid, by)
+                )
+            for aid in sorted(removed):
+                db.execute("DELETE FROM assignment WHERE account=? AND client=?", (aid, cid))
+            if removed:
+                db.execute(
+                    "UPDATE report_link SET revoked=datetime('now') WHERE revoked IS NULL "
+                    "AND campaign IN (SELECT id FROM campaign WHERE client=?)",
+                    (cid,),
+                )
+        obs.event("client_sellers_changed", account=by, client=cid)
+        return self.client_sellers(cid)
+
     def clients(self) -> list[dict]:
         with self.db() as db:
             rows = db.execute(
@@ -751,14 +805,10 @@ class Store:
     def sync_meta_accounts(self, accounts: list[dict], now: str | None = None) -> None:
         """What Meta listed just now: upsert name, currency, status, `seen` and, when the
         entry carries them, the `business_id` of the portfolio whose token read it and the
-        account's `timezone_name`; rows for accounts no longer listed stay. An account seen
-        for the first time whose id is some client's `ad_account` is linked to that client
-        (the field seeded the match, decision 8). Only new rows: an admin's unlink stays
-        unlinked on the next sync, even though linking filled the client's `ad_account` with
-        this very id."""
+        account's `timezone_name`; rows and confirmed links survive later reads.
+        A client's ad_account is an unverified reference, never a grant of access."""
         now = now or time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
         with self.db() as db:
-            known = {r["account_id"] for r in db.execute("SELECT account_id FROM meta_account")}
             for a in accounts:
                 aid = digits(a.get("id") or a.get("account_id"))
                 if not aid:
@@ -782,24 +832,26 @@ class Store:
                         str(a.get("timezone_name") or "")[:60],
                     ),
                 )
-            by_field: dict[str, int] = {}
-            clients = db.execute("SELECT id, ad_account FROM client WHERE ad_account<>''")
-            for c in clients:
-                by_field.setdefault(digits(c["ad_account"]), c["id"])
-            unlinked = db.execute("SELECT account_id FROM meta_account WHERE client IS NULL")
-            for aid in [r["account_id"] for r in unlinked if r["account_id"] not in known]:
-                cid = by_field.get(aid)
-                if cid:
-                    db.execute("UPDATE meta_account SET client=? WHERE account_id=?", (cid, aid))
-                    obs.event("meta_account_autolinked", client=cid)
 
-    def link_meta_account(self, account_id: str, client_id, by: int | None = None) -> dict:
+    def link_meta_account(
+        self, account_id: str, client_id, by: int | None = None, *, for_client: int | None = None
+    ) -> dict:
         """Tie an ad account to a client (or to none). Linking fills the client's empty
         `ad_account` with the id, so the field stays meaningful; unlinking never clears it."""
         aid = digits(account_id)
         with self.db() as db:
-            if not db.execute("SELECT 1 FROM meta_account WHERE account_id=?", (aid,)).fetchone():
+            previous = db.execute(
+                "SELECT client FROM meta_account WHERE account_id=? FOR UPDATE", (aid,)
+            ).fetchone()
+            if not previous:
                 raise NotFound("conta de anúncios não encontrada")
+            if for_client is not None and previous["client"] not in (None, for_client):
+                raise Invalid("esta conta já está vinculada a outro cliente; atualize a página")
+            if for_client is not None and client_id is None and previous["client"] is None:
+                return next(r for r in self.meta_accounts() if r["id"] == aid)
+            db.execute(
+                "SELECT id FROM campaign WHERE account_id=? ORDER BY id FOR UPDATE", (aid,)
+            ).fetchall()
             cid = None
             if client_id is not None:
                 cid = _id(client_id)
@@ -812,6 +864,18 @@ class Store:
                     (aid, cid),
                 )
             db.execute("UPDATE meta_account SET client=? WHERE account_id=?", (cid, aid))
+            # Move every historical campaign, including ended/skipped ones absent from Meta.
+            db.execute(
+                "UPDATE report_link SET revoked=datetime('now') WHERE revoked IS NULL "
+                "AND campaign IN (SELECT id FROM campaign WHERE account_id=? AND client IS NOT ?)",
+                (aid, cid),
+            )
+            db.execute(
+                "UPDATE campaign SET client=?, request=CASE WHEN request IN "
+                "(SELECT id FROM request WHERE client=?) THEN request ELSE NULL END, "
+                "updated=datetime('now') WHERE account_id=? AND client IS NOT ?",
+                (cid, cid, aid, cid),
+            )
             row = db.execute(
                 "SELECT m.account_id AS id, m.name, m.currency, m.status, m.client, m.seen, "
                 "m.created, m.business_id, m.timezone_name, c.name AS client_name "
@@ -956,7 +1020,7 @@ class Store:
         out: dict = {"new": [], "pending": [], "ended": 0, "reopened": 0}
         with self.db() as db:
             row = db.execute(
-                "SELECT client FROM meta_account WHERE account_id=?", (aid,)
+                "SELECT client FROM meta_account WHERE account_id=? FOR UPDATE", (aid,)
             ).fetchone()
             if not row or row["client"] is None:
                 return out
@@ -967,8 +1031,11 @@ class Store:
                     continue
                 active = str(m.get("effective_status") or "") == "ACTIVE"
                 known = db.execute(
-                    "SELECT id, state FROM campaign WHERE meta_id=?", (mid,)
+                    "SELECT id, state, client, account_id FROM campaign WHERE meta_id=? FOR UPDATE",
+                    (mid,),
                 ).fetchone()
+                if known and (known["client"] != cid or known["account_id"] != aid):
+                    raise Invalid("confirme o vínculo da conta no cliente antes de sincronizar")
                 common = (
                     str(m.get("name") or "")[:200],
                     str(m.get("objective") or "")[:60],
@@ -1364,7 +1431,7 @@ class Store:
             raise Invalid("pedido inválido")
         with self.db() as db:
             k = db.execute(
-                "SELECT client, meta_id, request FROM campaign WHERE id=?", (cid,)
+                "SELECT client, meta_id, request FROM campaign WHERE id=? FOR UPDATE", (cid,)
             ).fetchone()
             if not k:
                 raise NotFound("campanha não encontrada")
@@ -1445,8 +1512,15 @@ class Store:
         period and metrics is returned instead of a second one."""
         keys = json.dumps(metrics)
         with self.db() as db:
-            if not db.execute("SELECT 1 FROM campaign WHERE id=?", (cid,)).fetchone():
+            # Lock the campaign first: after a concurrent move, use its current client.
+            campaign = db.execute(
+                "SELECT client FROM campaign WHERE id=? FOR UPDATE", (cid,)
+            ).fetchone()
+            if not campaign or campaign["client"] is None:
                 raise NotFound("campanha não encontrada")
+            db.execute(
+                "SELECT 1 FROM client WHERE id=? FOR UPDATE", (campaign["client"],)
+            ).fetchone()
             row = db.execute(
                 "SELECT token FROM report_link WHERE campaign=? AND since=? AND until=? "
                 "AND metrics=? AND revoked IS NULL AND expires > ? ORDER BY created DESC LIMIT 1",

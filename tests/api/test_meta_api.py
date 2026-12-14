@@ -292,12 +292,13 @@ def test_accounts_carry_their_client_and_a_suggestion(team, fake_meta):
     bakery = new_client(base, nato, name="Padaria", ad_account="act_222")
     doc = call(f"{base}/api/meta?refresh=1", cookie=nato)[1]
     first, second = doc["accounts"]
-    # suggested by name, not saved; auto-linked by the client's ad_account
+    # Neither a name suggestion nor a matching reference grants access.
     assert first["client"] is None and not first["stale"]
     assert first["suggested"] == {"id": clinic["id"], "name": "Clínica Bem Estar"}
-    assert second["client"] == {"id": bakery["id"], "name": "Padaria"}
-    assert second["suggested"] is None
+    assert second["client"] is None
+    assert second["suggested"] == {"id": bakery["id"], "name": "Padaria"}
     assert second["spend_cents"] == 0 and second["status_label"] == "Desativada"
+    assert call(f"{base}/api/meta/accounts/222", {"client": bakery["id"]}, nato, "PATCH")[0] == 200
     assert call(f"{base}/api/clients/{bakery['id']}", cookie=piero)[1]["meta_accounts"] == [
         {"id": "222", "name": "Padaria Trigo de Ouro"}
     ]
@@ -378,10 +379,10 @@ def test_the_clients_meta_numbers(team, fake_meta):
     status, doc, _ = call(f"{base}/api/clients/{clinic['id']}/meta", cookie=piero)
     assert status == 200 and doc == {"connected": False, "accounts": []}
     through_meta(base, start(base, nato))
-    # connected, cache cold: the member's request reads Meta (and syncs the rows: the
-    # bakery auto-links); the clinic has nothing linked yet
+    # A cold read syncs the account rows without granting access through a typed reference.
     status, doc, _ = call(f"{base}/api/clients/{clinic['id']}/meta", cookie=piero)
     assert status == 200 and doc == {"connected": True, "accounts": []}
+    assert call(f"{base}/api/meta/accounts/222", {"client": bakery["id"]}, nato, "PATCH")[0] == 200
     status, doc, _ = call(f"{base}/api/clients/{bakery['id']}/meta", cookie=piero)
     assert status == 200 and doc["connected"]
     assert [(a["id"], a["stale"]) for a in doc["accounts"]] == [("222", False)]
@@ -428,6 +429,7 @@ def test_one_account_without_numbers(team, fake_meta):
     assert first["numbers"] is False and first["reason"] == NO_NUMBERS
     assert first["spend_cents"] is None and first["balance"]["available"]
     assert second["numbers"] is True and second["spend_cents"] == 0
+    assert call(f"{base}/api/meta/accounts/111", {"client": clinic["id"]}, nato, "PATCH")[0] == 200
     (acc,) = call(f"{base}/api/clients/{clinic['id']}/meta", cookie=piero)[1]["accounts"]
     assert acc["numbers"] is False and acc["reason"] == NO_NUMBERS and not acc["stale"]
 

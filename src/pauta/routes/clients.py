@@ -4,12 +4,56 @@ from __future__ import annotations
 
 from urllib.parse import parse_qs, urlparse
 
+from ..db import Invalid
 from ..meta import MetaError
-from . import ID, META_DOWN, _stale, finance_visible
+from . import ID, META_DOWN, _stale, finance_visible, staff_only
 
 
 def install(route, store, auth, drive, meta):
     # ---- clients ----------------------------------------------------------------------
+
+    @route("GET", f"/api/clients/{ID}/sellers")
+    def client_sellers(self, viewer, _body, cid):
+        staff_only(viewer)
+        return store.client_sellers(int(cid))
+
+    @route("PUT", f"/api/clients/{ID}/sellers")
+    def assign_sellers(self, viewer, body, cid):
+        staff_only(viewer)
+        return store.set_client_sellers(int(cid), body, viewer["account"])
+
+    @route("GET", f"/api/clients/{ID}/meta-accounts")
+    def meta_choices(self, viewer, _body, cid):
+        staff_only(viewer)
+        cid = int(cid)
+        store.client(cid)
+        rows = store.meta_accounts()
+        return {
+            "linked": [r for r in rows if r["client"] and r["client"]["id"] == cid],
+            "available": [r for r in rows if not r["client"]],
+        }
+
+    @route("PUT", f"/api/clients/{ID}/meta-accounts/([0-9]{{3,20}})")
+    def link_meta(self, viewer, body, cid, aid):
+        staff_only(viewer)
+        cid = int(cid)
+        store.client(cid)
+        if type(body.get("linked")) is not bool:
+            raise Invalid("informe se a conta deve ser vinculada")
+        if body["linked"] and body.get("confirm_history") is not True:
+            raise Invalid("confirme o vínculo de todo o histórico de campanhas")
+        row = store.link_meta_account(
+            aid, cid if body["linked"] else None, viewer["account"], for_client=cid
+        )
+        store.meta_log(
+            "linked" if body["linked"] else "unlinked",
+            row["business_id"],
+            viewer["account"],
+            account_id=row["id"],
+            account_name=row["name"],
+            client_name=(row["client"] or {}).get("name"),
+        )
+        return row
 
     @route("GET", "/api/clients")
     def list_clients(self, viewer, _body):

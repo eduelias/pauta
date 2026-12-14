@@ -362,7 +362,7 @@ async function loadClientMeta(c) {
   catch { camps = null; }
   if (!$("#clientmeta")) return;
   if (!doc.accounts.length && !camps?.length) {
-    box.innerHTML = ME.is_admin ? card(`<p class="muted small">Nenhuma conta da Meta vinculada. <a href="#/configuracoes">Vincule em Configurações → Meta.</a></p>`) : "";
+    box.innerHTML = ME.is_seller ? "" : card(`<p class="muted small">Nenhuma conta da Meta vinculada. Use Contas vinculadas nesta página.</p>`);
     return;
   }
   const line = (label, value) => `<div class="row"><span class="grow muted">${label}</span><b>${value}</b></div>`;

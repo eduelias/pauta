@@ -149,8 +149,10 @@ def test_linking_accounts_to_clients(live, device, fake_meta):
     assert texts[0] == "— sem cliente —" and texts[-1] == "Antigo"  # Ativo first, Encerrado last
     assert texts[1:3] == ["Clínica Bem Estar (sugestão)", "Padaria"]
     assert store.meta_accounts()[0]["client"] is None
-    # the bakery's account came linked by its ad_account
-    expect(second.locator("select[data-link='222']")).to_have_value(str(bakery["id"]))
+    # A typed reference never links: staff explicitly accepts the account.
+    expect(second.locator("select[data-link='222']")).to_have_value("")
+    second.locator("select[data-link='222']").select_option(str(bakery["id"]))
+    expect(page.locator("#toast")).to_have_text("Conta vinculada a Padaria")
 
     pick.select_option(str(clinic["id"]))
     expect(page.locator("#toast")).to_have_text("Conta vinculada a Clínica Bem Estar")
@@ -180,12 +182,10 @@ def test_linking_accounts_to_clients(live, device, fake_meta):
     expect(page.locator("#metaaccounts tbody tr.stale select")).to_have_value("")
     assert store.client(bakery["id"])["ad_account"] == "act_222"
 
-    # the bakery's page, as an admin with nothing linked: a pointer to Configurações
+    # Linking is available on the client page itself.
     page.goto(f"{base}/#/cliente/{bakery['id']}")
     expect(page.locator("#clientmeta")).to_contain_text("Nenhuma conta da Meta vinculada")
-    expect(
-        page.locator("#clientmeta").get_by_role("link", name="Vincule em Configurações → Meta.")
-    ).to_have_attribute("href", "#/configuracoes")
+    expect(page.locator("#clientmeta")).to_contain_text("Use Contas vinculadas nesta página")
 
 
 def test_an_account_without_numbers_and_an_odd_currency(live, device, fake_meta):
@@ -218,6 +218,8 @@ def test_an_account_without_numbers_and_an_odd_currency(live, device, fake_meta)
     expect(clinic_row).to_contain_text("3.765,44")  # the balance read still worked
     expect(clinic_row.locator("td")).to_have_count(3)
     assert NO_NUMBERS  # the reason still travels in the API, for whoever reads it
+    clinic_row.locator("select").select_option(str(clinic["id"]))
+    expect(page.locator("#toast")).to_have_text("Conta vinculada a Clínica Bem Estar")
 
     page.goto(f"{base}/#/cliente/{clinic['id']}")
     card = page.locator("#clientmeta")
@@ -230,7 +232,7 @@ def test_member_sees_the_card_but_no_pointer(live, device, fake_meta):
     base, auth, store = live
     clinic = store.save_client({"name": "Clínica Bem Estar", "ad_account": "111"})
     empty = store.save_client({"name": "Padaria"})
-    # an admin connects first (the clinic's account links itself by ad_account on the read)
+    # An admin connects, then explicitly links the clinic's account.
     token, _ = auth.create_invite(admin=True)
     nato = device()
     admin = nato.page
@@ -241,6 +243,8 @@ def test_member_sees_the_card_but_no_pointer(live, device, fake_meta):
     admin.goto(f"{base}/#/configuracoes")
     admin.locator("#meta").get_by_role("button", name="Conectar Meta").click()
     expect(admin.locator("#toast")).to_have_text("Meta conectada")
+    admin.locator("select[data-link='111']").select_option(str(clinic["id"]))
+    expect(admin.locator("#toast")).to_have_text("Conta vinculada a Clínica Bem Estar")
 
     token, _ = auth.create_invite(admin=False)
     page = device().page
@@ -253,7 +257,7 @@ def test_member_sees_the_card_but_no_pointer(live, device, fake_meta):
     expect(page.locator("#clientmeta")).to_contain_text("3.765,44")
     page.goto(f"{base}/#/cliente/{empty['id']}")
     expect(page.locator("#cname")).to_contain_text("Padaria")
-    expect(page.locator("#clientmeta")).to_be_empty()
+    expect(page.locator("#clientmeta")).to_contain_text("Use Contas vinculadas nesta página")
 
     # Meta revoked the token: the admin's refresh says so on the portfolio's block, which
     # still offers Adicionar contas (the way back in); Ana's client card only says the
