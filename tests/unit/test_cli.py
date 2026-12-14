@@ -1,5 +1,8 @@
 """The `pauta` command: invite, users, backup, demo, onedrive, meta and --version."""
 
+import subprocess
+from pathlib import Path
+
 import pytest
 
 import pg
@@ -40,13 +43,37 @@ def test_migrate_is_repeatable_and_makes_a_tenant_only_once(state, capsys):
             db.execute("DELETE FROM tenant_host WHERE host='pauta.test'")
 
 
-def test_backup_prunes_the_usage_log_and_waits_for_pg_dump(state, store, capsys):
+def test_backup_prunes_usage_and_publishes_only_a_complete_dump(state, store, capsys, monkeypatch):
     store.add_usage(1, [("2020-01-01 00:00:00", "screen", "painel", "{}")], "")
-    with pytest.raises(SystemExit, match="not on Postgres yet"):
-        cli.main(["backup", "--dir", str(state / "bk")])
+    calls = []
+
+    def dump(command, **kwargs):
+        calls.append(command)
+        assert command[0] == "pg_dump" and "--format=custom" in command
+        assert "password" not in " ".join(command)
+        Path(command[command.index("--file") + 1]).write_bytes(b"PGDMP-complete")
+
+    monkeypatch.setattr(subprocess, "run", dump)
+    cli.main(["backup", "--dir", str(state / "bk"), "--copy-to", str(state / "nas")])
     assert "pruned 1 usage row(s)" in capsys.readouterr().out
+    dumps = list((state / "bk").glob("*.dump"))
+    assert len(dumps) == 1 and dumps[0].read_bytes() == b"PGDMP-complete"
+    assert (state / "nas" / dumps[0].name).read_bytes() == dumps[0].read_bytes()
+    assert dumps[0].stat().st_mode & 0o777 == 0o600
+    assert len(calls) == 1
     with store.db() as db:
         assert db.execute("SELECT count(*) FROM usage").fetchone()[0] == 0
+
+
+def test_failed_dump_leaves_no_fresh_backup(state, monkeypatch):
+    def fail(command, **kwargs):
+        Path(command[command.index("--file") + 1]).write_bytes(b"partial")
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        cli.main(["backup", "--dir", str(state / "bk")])
+    assert list((state / "bk").iterdir()) == []
 
 
 def test_invite_prints_a_working_link(state, capsys):

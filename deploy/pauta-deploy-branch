@@ -131,6 +131,27 @@ status() {
 }
 
 backup_db() {
+    if [ -f "/etc/$SERVICE/pgpass" ]; then
+        local database="pauta_${ENV_NAME}"
+        local ready
+        ready=$(as_user env PGPASSFILE="/etc/$SERVICE/pgpass" psql -h 127.0.0.1 -p 55432 \
+                -U "${database}_system" -d "$database" -XAt \
+                -c "SELECT to_regclass('control.tenant') IS NOT NULL") ||
+            die "cannot inspect Postgres before backup"
+        if [ "$ready" = t ]; then
+            install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$BACKUPS"
+            local dump
+            dump="$BACKUPS/pauta-$(date +%Y%m%d-%H%M%S)-before-$1.dump"
+            if as_user env PGPASSFILE="/etc/$SERVICE/pgpass" pg_dump -h 127.0.0.1 -p 55432 \
+                    -U "${database}_system" -d "$database" -Fc -f "$dump.tmp"; then
+                mv "$dump.tmp" "$dump"
+                return 0
+            fi
+            rm -f "$dump.tmp"
+            die "Postgres backup failed"
+        fi
+        [ ! -f "$STATE_DIR/.postgres-active" ] || die "active Postgres database has no tenant table"
+    fi
     # Read-only SQLite backup as the service user, with the system Python (the new build
     # never runs before the switch). The state dir itself is never written.
     [ -f "$STATE_DIR/pauta.db" ] || return 0
@@ -214,6 +235,10 @@ prune() {
 
 activate() {  # VERSION [SOURCE]: switch, check health, roll back on failure
     local version=$1 source=${2:-} old
+    if [ -f "$STATE_DIR/.postgres-active" ] &&
+            ! compgen -G "$RELEASES/$version/lib/python*/site-packages/pauta/importer.py" >/dev/null; then
+        die "cannot switch back to SQLite after Postgres cutover; reconcile data first"
+    fi
     old=$(readlink -e "$ROOT/current" 2>/dev/null || true)
     if [ "$old" = "$RELEASES/$version" ]; then
         systemctl restart "$SERVICE"
@@ -232,7 +257,9 @@ activate() {  # VERSION [SOURCE]: switch, check health, roll back on failure
     fi
     log "$version did not come up healthy (healthz: ${got:-no answer}); last log lines:"
     journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
-    if [ -n "$old" ] && [ "$old" != "$RELEASES/$version" ]; then
+    if [ -n "$old" ] && [ "$old" != "$RELEASES/$version" ] &&
+            { [ ! -f "$STATE_DIR/.postgres-active" ] ||
+              compgen -G "$old/lib/python*/site-packages/pauta/importer.py" >/dev/null; }; then
         switch_to "$old"
         record "FAILED $version${source:+ ($source)}, rolled back to $(basename "$old") (healthz: $(health_version || echo down))"
         log "rolled back to $(basename "$old")"

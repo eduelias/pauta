@@ -60,6 +60,7 @@ def import_sqlite(
     if not path.is_file():
         raise Refused(f"no SQLite file at {path}")
     sq = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    linked = []
     try:
         tables = _columns(sq)
         with database.system() as conn, conn.transaction():
@@ -78,7 +79,17 @@ def import_sqlite(
             _copy(sq, conn, tables)
             counts = compare(sq, conn)
             _link(moves)
+            linked = [new for _, new in moves]
             return counts
+    except psycopg.IntegrityError:
+        # A deferred constraint can refuse COMMIT after _link succeeded. The database
+        # rolled back; remove only our new names. An unknown network outcome needs inspection.
+        for new in linked:
+            if new.is_dir():
+                shutil.rmtree(new)
+            else:
+                new.unlink(missing_ok=True)
+        raise
     finally:
         sq.close()
 

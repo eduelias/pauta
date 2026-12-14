@@ -452,6 +452,32 @@ def test_the_files_go_to_the_folder_beside_it_by_default(sqlite_file, empty_data
     assert Paths(sqlite_file.parent).meta_secret.read_text() == SIDE["meta-secret"]
 
 
+def test_commit_refusal_removes_linked_files_and_allows_retry(
+    sqlite_file, empty_database, tmp_path, monkeypatch
+):
+    side_files(sqlite_file)
+    state = tmp_path / "state"
+    compare = importer.compare
+
+    def refuse_at_commit(sq, conn):
+        counts = compare(sq, conn)
+        conn.execute(
+            "CREATE TABLE control.commit_guard (tenant BIGINT REFERENCES control.tenant(id) "
+            "DEFERRABLE INITIALLY DEFERRED)"
+        )
+        conn.execute("INSERT INTO control.commit_guard VALUES (999)")
+        return counts
+
+    monkeypatch.setattr(importer, "compare", refuse_at_commit)
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        importer.import_sqlite(sqlite_file, empty_database, HOSTS, state)
+    assert nothing_there(empty_database)
+    assert files_in(state) == []
+    assert Path(f"{sqlite_file}.session-key").read_text() == SIDE["session-key"]
+    monkeypatch.setattr(importer, "compare", compare)
+    assert importer.import_sqlite(sqlite_file, empty_database, HOSTS, state) == COUNTS
+
+
 def test_rows_still_in_the_write_ahead_log_arrive(sqlite_file, empty_database):
     """The 1.19 release runs SQLite in WAL mode: a stop that left `pauta.db-wal` behind must
     not leave its rows behind too."""

@@ -9,11 +9,16 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+
+from psycopg.conninfo import conninfo_to_dict
 
 from . import __version__, importer, obs, schema, sync, usage
 from .auth import MOVE_LINK_DAYS, Auth
@@ -48,7 +53,7 @@ def cmd_serve(args) -> None:
         meta.warm()  # the account list, read now: the first page doesn't wait for it
         sync.Scheduler(store, meta).start()
         obs.event("meta_sync_scheduled")
-    if ig.enabled:  # Publicações: the scheduled posts leave from this thread
+    if ig.enabled and os.environ.get("PAUTA_PUBLISH") != "off":
         Publisher(Posts(store), ig, ig.origin).start()
         obs.event("publisher_started")
     try:
@@ -141,14 +146,51 @@ def cmd_users(args) -> None:
 
 
 def cmd_backup(args) -> None:
-    """Prunes the usage log (decision 11: 90 days). The copy itself went with SQLite's backup
-    call; pg_dump, with --dir, --copy-to and --keep-days, comes with stage 1's deploy step
-    (docs/designs/2026-11-22_tenants-and-sellers.md). Until then it says so and fails."""
+    """Publish a complete whole-database dump, never a partial file that looks fresh."""
     store = open_store(args.tenant)
     pruned = store.prune_usage(usage.RETENTION_DAYS)
     if pruned:
         print(f"pruned {pruned} usage row(s) older than {usage.RETENTION_DAYS} days")
-    sys.exit("pauta backup: not on Postgres yet (pg_dump comes with the deploy step)")
+    directory = Path(args.dir)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmpname = tempfile.mkstemp(prefix=".pauta-", suffix=".tmp", dir=directory)
+    os.close(fd)
+    tmp = Path(tmpname)
+    dest = directory / f"pauta-{time.strftime('%Y%m%d-%H%M%S')}-{tmp.stem[7:]}.dump"
+    params = conninfo_to_dict(store.database._system.conninfo)
+    env = dict(os.environ)
+    for key, name in (
+        ("host", "PGHOST"),
+        ("port", "PGPORT"),
+        ("dbname", "PGDATABASE"),
+        ("user", "PGUSER"),
+        ("password", "PGPASSWORD"),
+        ("passfile", "PGPASSFILE"),
+    ):
+        if key in params:
+            env[name] = params[key]
+    try:
+        subprocess.run(["pg_dump", "--format=custom", "--file", str(tmp)], check=True, env=env)
+        tmp.replace(dest)
+        if args.copy_to:
+            other = Path(args.copy_to)
+            other.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd, copyname = tempfile.mkstemp(prefix=".pauta-", suffix=".tmp", dir=other)
+            os.close(fd)
+            copy = Path(copyname)
+            try:
+                shutil.copyfile(dest, copy)
+                copy.replace(other / dest.name)
+            finally:
+                copy.unlink(missing_ok=True)
+        cutoff = time.time() - args.keep_days * 86400
+        for folder in (directory, Path(args.copy_to)) if args.copy_to else (directory,):
+            for old in folder.glob("pauta-*.dump"):
+                if old.name != dest.name and old.stat().st_mtime < cutoff:
+                    old.unlink()
+    finally:
+        tmp.unlink(missing_ok=True)
+    print(dest)
 
 
 def cmd_demo(args) -> None:
@@ -447,7 +489,7 @@ def main(argv: list[str] | None = None) -> None:
     s.set_defaults(fn=cmd_move_link)
     s = sub.add_parser("users", help="list accounts")
     s.set_defaults(fn=cmd_users)
-    s = sub.add_parser("backup", help="a backup into a directory (pg_dump: not yet)")
+    s = sub.add_parser("backup", help="an atomic whole-database pg_dump into a directory")
     s.add_argument("--dir", default="backups")
     s.add_argument("--keep-days", type=int, default=30)
     s.add_argument("--copy-to")

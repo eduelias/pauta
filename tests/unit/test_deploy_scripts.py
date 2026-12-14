@@ -425,7 +425,7 @@ def test_capabilities_needs_no_lock(tmp_path):
     root = tmp_path / "opt"
     r = deploy(root, "flock() { return 1; }; main --capabilities")
     assert r.returncode == 0, r.stderr
-    assert r.stdout == "pinned activate\n"
+    assert r.stdout == "pinned activate postgres\n"
     assert not root.exists()
     # deploy.yml asks for exactly this before it hands du7 anything
     workflow = DEPLOY.parent / ".github" / "workflows" / "deploy.yml"

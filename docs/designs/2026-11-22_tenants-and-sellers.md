@@ -29,8 +29,11 @@ any service interruption; if the gates are not met, keep SQLite serving producti
 3. Before deployment, implement atomic whole-database backups, restore into an empty
    environment, and importer cleanup on failure of the final database commit. Hard links
    alone are not a rollback strategy: token replacement separates the two file names.
-4. Rehearse the cutover on dev, complete the observation period, then decide separately
-   to interrupt production. Resume sellers only after the Postgres-only release is stable.
+4. Rehearse the cutover on dev, including a verified restore, before interrupting
+   production. On 2026-12-14 the owner explicitly replaced the week-long observation
+   period with same-window cutover after successful rehearsal, restore/import checks
+   and CI, provided enough maintenance time remains. Resume sellers only after the
+   Postgres-only release is stable.
 
 Seller decisions are still open: interface label, admin-only Meta linking, briefing
 edits while `todo`, visibility of historical comments, read-only Publicações, and staff

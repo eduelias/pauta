@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# ExecStartPre, as the service user: import once, then apply additive migrations.
+# PAUTA_IMPORT_HOSTS is a space-separated list of this environment's approved hosts.
+set -euo pipefail
+: "${PAUTA_DB:?}" "${PGPASSFILE:?}" "${PAUTA_STATE_DIR:?}" "${PAUTA_BIN:?}"
+database=${PAUTA_DB##*/}
+export PGUSER="${database}_system"
+if [ "$(psql "$PAUTA_DB" -XAt -c "SELECT to_regclass('control.tenant') IS NOT NULL")" = t ]; then
+    "$PAUTA_BIN" migrate
+else
+    hosts=()
+    for host in ${PAUTA_IMPORT_HOSTS:?}; do hosts+=(--host "$host"); done
+    "$PAUTA_BIN" import-sqlite "$PAUTA_STATE_DIR/pauta.db" "${hosts[@]}"
+fi
+touch "$PAUTA_STATE_DIR/.postgres-active"
