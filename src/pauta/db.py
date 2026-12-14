@@ -25,7 +25,7 @@ import psycopg
 
 from . import finance, meta, obs
 from .paths import Paths
-from .scope import Database, NoScope
+from .scope import Database, Denied, NoScope, Scope, acting, current
 
 # Raise this in a release whose server no longer works with the page an earlier release
 # loaded: every open tab then reloads itself instead of only offering to. It is half of the
@@ -624,8 +624,9 @@ class Store:
             if not row:
                 raise NotFound("cliente não encontrado")
             reqs = self._requests(db, "WHERE r.client=?", (cid,))
-            billing = self._billing(db, dict(row))
-            payments = self._payments(db, cid)
+            seller = current().role == "seller"
+            billing = None if seller else self._billing(db, dict(row))
+            payments = [] if seller else self._payments(db, cid)
             accounts = db.execute(
                 "SELECT account_id AS id, name FROM meta_account WHERE client=? "
                 "ORDER BY name COLLATE NOCASE, account_id",
@@ -640,6 +641,9 @@ class Store:
         }
 
     def save_client(self, data: dict, cid: int | None = None, by: int | None = None) -> dict:
+        who = current()
+        if who and who.role == "seller" and cid is None:
+            return self._seller_client(data, who)
         with self.db() as db:
             cid_was_new = cid is None
             vals = clean(CLIENT_FIELDS, data, db, partial=cid is not None)
@@ -669,8 +673,44 @@ class Store:
                         f"UPDATE client SET {sets}, updated=datetime('now') WHERE id=?",
                         (*vals.values(), cid),
                     )
-            if cid_was_new or "state" in vals or "billed" in vals:
+            if (cid_was_new or "state" in vals or "billed" in vals) and who.role != "seller":
                 self._sync_cycle(db, cid, by)
+        return self.client(cid)
+
+    def _seller_client(self, data: dict, who: Scope) -> dict:
+        """The only elevated seller write: create an unbilled client and its assignment."""
+        if who.account is None or "billed" in data:
+            raise Denied("seller cannot set billing")
+        with self.db() as db:
+            vals = clean(CLIENT_FIELDS, data, db, partial=False)
+        if not vals.get("name"):
+            raise Invalid("o cliente precisa de um nome")
+        with acting(Scope(who.tenant, role="system")), self.db() as db:
+            member = db.execute(
+                "SELECT 1 FROM control.membership WHERE tenant=? AND account=? "
+                "AND role='seller' AND disabled=0 "
+                "AND (expires IS NULL OR expires > datetime('now')) FOR UPDATE",
+                (who.tenant, who.account),
+            ).fetchone()
+            if not member:
+                raise Denied("inactive seller")
+            clash = db.execute(
+                "SELECT 1 FROM client c JOIN assignment a ON a.client=c.id "
+                "WHERE a.account=? AND c.name=? COLLATE NOCASE",
+                (who.account, vals["name"]),
+            ).fetchone()
+            if clash:
+                raise Invalid("já existe um cliente com esse nome")
+            vals["billed"] = 0
+            cid = db.execute(
+                f"INSERT INTO client({', '.join(vals)}) "
+                f"VALUES ({', '.join('?' for _ in vals)}) RETURNING id",
+                tuple(vals.values()),
+            ).fetchone()[0]
+            db.execute(
+                "INSERT INTO assignment(account, client, by) VALUES (?,?,?)",
+                (who.account, cid, who.account),
+            )
         return self.client(cid)
 
     def delete_client(self, cid: int, with_requests: bool = False) -> int:
@@ -1873,9 +1913,8 @@ class Store:
             vals = clean(REQUEST_FIELDS, data, db, partial=False)
             if not vals.get("what"):
                 raise Invalid("descreva o que precisa ser feito")
-            vals.setdefault("status", "todo")
             vals.setdefault("priority", "Média")
-            if vals["status"] == "done" and not vals.get("done_on"):
+            if vals.get("status") == "done" and not vals.get("done_on"):
                 vals["done_on"] = team_today().isoformat()
             vals["created_by"] = by
             cols = ", ".join(vals)
@@ -1915,10 +1954,12 @@ class Store:
             if not changed:
                 return self.request(rid)
             sets = ", ".join(f"{k}=?" for k in changed)
-            db.execute(
+            changed_rows = db.execute(
                 f"UPDATE request SET {sets}, updated=datetime('now') WHERE id=?",
                 (*changed.values(), rid),
-            )
+            ).rowcount
+            if not changed_rows:
+                raise Denied("este pedido já está em andamento")
             if "status" in changed:
                 db.execute(
                     "INSERT INTO event(request, account, kind, text) VALUES (?,?,'status',?)",

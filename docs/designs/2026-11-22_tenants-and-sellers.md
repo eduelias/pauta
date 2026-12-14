@@ -149,6 +149,31 @@ no seller. The **owner** is Du7's owner, who operates Pauta.
 
 ## Open Questions
 
+### Seller implementation decisions — approved 2026-12-14
+
+- Assignment grants the seller the client's complete existing history. No assignment-date
+  cutoff. Staff must see a confirmation explaining this before granting access.
+- Staff may explicitly link an available Meta ad account on the client page; connecting or
+  disconnecting portfolios stays admin-only. No request-status change performs a link.
+- Remove automatic ID-based linking for new matches when sellers ship. Preserve confirmed
+  links and suggestions. A seller-supplied ID is an unverified reference, never proof of access.
+- Sellers edit briefing fields only while a request is `todo`; execution stays with staff.
+  Financeiro is denied; Publicações is read-only for assigned clients.
+- Defer staff-responsibility assignments, the staff "Meus" filter, bulk reassignment,
+  release channels, ORM work and adapter removal. Per-client seller assignment stays in scope.
+- Database/Store tests are the first approved test boundaries. Route inventory, external-action
+  authorization, notification targeting and browser checks must pass before seller onboarding
+  is enabled. Never retry a whole denied seller operation as system.
+
+The first development slice adds the assignment table, restricted database role and Store
+client/request operations. It does not expose seller invites, grant all final permissions or
+enable real seller accounts. In particular uploads, notification subscriptions, report writes
+and commenting after work starts need their own subsequent vertical slices.
+
+The numbered questions below retain the original drafting context; these approved decisions
+supersede their defaults where they differ. Public-link revocation on reassignment still needs
+an explicit rule before that feature is enabled.
+
 1.  **Does any seller expect a second person in Pauta?** The assignment table allows
     two seller accounts on the same clients. To ask the seller programme's owner.
 2.  **The seller's name in the interface:** "Parceiro", "Vendedor" or "Afiliado".

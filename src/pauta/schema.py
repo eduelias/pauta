@@ -81,7 +81,15 @@ CREATE TABLE control.login (
 );
 """
 
-CONTROL = [CONTROL_1]
+CONTROL = [
+    CONTROL_1,
+    """
+ALTER TABLE control.membership ADD CONSTRAINT seller_not_admin
+CHECK (role <> 'seller' OR is_admin = 0);
+ALTER TABLE control.invite ADD CONSTRAINT seller_invite_not_admin
+CHECK (role <> 'seller' OR admin = 0);
+""",
+]
 
 # ---- a tenant's schema: today's tables but account, passkey and invite -------------------
 # Store's SQL is SQLite's spelling and reads these unqualified (decision 12). Columns keep
@@ -258,7 +266,21 @@ CREATE TABLE ig_account (
 CREATE INDEX ig_account_client ON ig_account(client);
 """
 
-TENANT = [TENANT_1]
+TENANT = [
+    TENANT_1,
+    """
+CREATE TABLE assignment (
+    account BIGINT NOT NULL REFERENCES control.account(id) ON DELETE CASCADE,
+    client BIGINT NOT NULL REFERENCES client(id) ON DELETE CASCADE,
+    created TEXT NOT NULL DEFAULT pauta.datetime('now'),
+    by BIGINT REFERENCES control.account(id),
+    PRIMARY KEY (account, client)
+);
+CREATE INDEX assignment_client ON assignment(client);
+DROP INDEX client_name;
+CREATE INDEX client_name ON client(name COLLATE pauta.nocase);
+""",
+]
 
 # The tenant's people (decision 13): views under the names Store's 19 reads already use, with
 # only the columns Store reads (Part B). They run with their owner's rights, which is how a
@@ -272,12 +294,16 @@ SELECT a.id, a.name,
        m.role, m.is_admin, m.disabled, a.created
 FROM control.account a
 JOIN control.membership m ON m.account = a.id AND m.tenant = {tenant}
-WHERE m.expires IS NULL OR m.expires > pauta.datetime('now');
+WHERE (m.expires IS NULL OR m.expires > pauta.datetime('now'))
+  AND (current_setting('role') <> '{seller}' OR m.role='staff'
+       OR a.id=NULLIF(current_setting('pauta.account', true), '')::bigint);
 CREATE OR REPLACE VIEW passkey AS
 SELECT p.account, p.last_used, p.rp_id
 FROM control.passkey p
 JOIN control.membership m ON m.account = p.account AND m.tenant = {tenant}
-WHERE m.expires IS NULL OR m.expires > pauta.datetime('now');
+WHERE (m.expires IS NULL OR m.expires > pauta.datetime('now'))
+  AND (current_setting('role') <> '{seller}'
+       OR p.account=NULLIF(current_setting('pauta.account', true), '')::bigint);
 """
 
 
@@ -334,6 +360,91 @@ def _grant_staff(conn: psycopg.Connection, tenant: int, app: str) -> None:
     )
 
 
+def _grant_seller(conn: psycopg.Connection, tenant: int, app: str) -> None:
+    """Default-deny tenant tables; only the named seller operations are granted."""
+    environment = conn.execute("SELECT current_database()").fetchone()[0]
+    schema = f"t{int(tenant)}"
+    seller = tenant_role(environment, tenant, "seller")
+    staff = tenant_role(environment, tenant, "staff")
+    conn.execute(f"""
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{seller}') THEN
+            CREATE ROLE {seller} NOLOGIN;
+          END IF;
+        END $$;
+        GRANT USAGE ON SCHEMA pauta, {schema} TO {seller};
+        GRANT {seller} TO {_login(app)};
+        CREATE OR REPLACE FUNCTION {schema}.my_clients() RETURNS bigint[]
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+          SELECT coalesce(array_agg(a.client), '{{}}'::bigint[])
+          FROM {schema}.assignment a JOIN control.membership m ON m.account=a.account
+          WHERE m.tenant={int(tenant)} AND m.role='seller' AND m.disabled=0
+            AND (m.expires IS NULL OR m.expires > pauta.datetime('now'))
+            AND a.account=NULLIF(current_setting('pauta.account', true), '')::bigint
+        $$;
+        REVOKE ALL ON FUNCTION {schema}.my_clients() FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION {schema}.my_clients() TO {seller};
+    """)
+    visible = {
+        "client": "id = ANY ((SELECT my_clients())::bigint[])",
+        "request": "client = ANY ((SELECT my_clients())::bigint[])",
+        "event": "request IN (SELECT id FROM request)",
+        "file": "request IN (SELECT id FROM request)",
+        "campaign": "client = ANY ((SELECT my_clients())::bigint[])",
+        "meta_account": "client = ANY ((SELECT my_clients())::bigint[])",
+        "insight": "meta_id IN (SELECT meta_id FROM campaign)",
+        "review": "campaign IN (SELECT id FROM campaign)",
+        "report_link": "campaign IN (SELECT id FROM campaign)",
+        "post": "client = ANY ((SELECT my_clients())::bigint[])",
+        "ig_account": "client = ANY ((SELECT my_clients())::bigint[])",
+        "ig_connection": "false",
+        "option": "true",
+        "setting": "key <> 'finance'",
+        "meta": "key = 'reload'",
+    }
+    for table, predicate in visible.items():
+        conn.execute(f"""
+            ALTER TABLE {schema}.{table} ENABLE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS staff_all ON {schema}.{table};
+            CREATE POLICY staff_all ON {schema}.{table} TO {staff}
+                USING (true) WITH CHECK (true);
+            DROP POLICY IF EXISTS seller_read ON {schema}.{table};
+            CREATE POLICY seller_read ON {schema}.{table} FOR SELECT TO {seller}
+                USING ({predicate});
+            GRANT SELECT ON {schema}.{table} TO {seller};
+        """)
+    # No INSERT client grant: creation and its assignment are one narrow Store operation.
+    conn.execute(f"""
+        GRANT SELECT ON {schema}.account, {schema}.passkey TO {seller};
+        GRANT UPDATE (name, segment, contact, whatsapp, instagram, ad_account, access,
+          drive_url, ads_page, since, state, notes, updated) ON {schema}.client TO {seller};
+        DROP POLICY IF EXISTS seller_edit ON {schema}.client;
+        CREATE POLICY seller_edit ON {schema}.client FOR UPDATE TO {seller}
+          USING (id = ANY ((SELECT my_clients())::bigint[]))
+          WITH CHECK (id = ANY ((SELECT my_clients())::bigint[]));
+        GRANT INSERT (client, kind, what, goal, audience, region, budget, balance,
+          creatives_url, due, priority, notes, created_by) ON {schema}.request TO {seller};
+        GRANT UPDATE (kind, what, goal, audience, region, budget, balance,
+          creatives_url, due, priority, notes, updated) ON {schema}.request TO {seller};
+        GRANT USAGE ON SEQUENCE {schema}.request_id_seq, {schema}.event_id_seq TO {seller};
+        DROP POLICY IF EXISTS seller_create ON {schema}.request;
+        CREATE POLICY seller_create ON {schema}.request FOR INSERT TO {seller}
+          WITH CHECK (client = ANY ((SELECT my_clients())::bigint[])
+            AND created_by=NULLIF(current_setting('pauta.account', true), '')::bigint
+            AND status='todo');
+        DROP POLICY IF EXISTS seller_edit ON {schema}.request;
+        CREATE POLICY seller_edit ON {schema}.request FOR UPDATE TO {seller}
+          USING (client = ANY ((SELECT my_clients())::bigint[]) AND status='todo')
+          WITH CHECK (client = ANY ((SELECT my_clients())::bigint[]) AND status='todo');
+        GRANT INSERT (request, account, kind, text) ON {schema}.event TO {seller};
+        DROP POLICY IF EXISTS seller_create ON {schema}.event;
+        CREATE POLICY seller_create ON {schema}.event FOR INSERT TO {seller}
+          WITH CHECK (request IN (SELECT id FROM request)
+            AND account=NULLIF(current_setting('pauta.account', true), '')::bigint
+            AND kind IN ('created', 'edited', 'comment', 'file'));
+    """)
+
+
 def migrate(conn: psycopg.Connection, app: str) -> None:
     """Bring `control` and every tenant's schema to the newest migration, in one transaction."""
     with conn.transaction():
@@ -363,8 +474,12 @@ def _migrate_tenant(conn: psycopg.Connection, tenant: int, app: str) -> None:
     schema = f"t{int(tenant)}"
     conn.execute(f"SET LOCAL search_path = {schema}, pauta")
     _apply(conn, schema, TENANT)
-    conn.execute(PEOPLE.format(tenant=int(tenant)))
+    environment = conn.execute("SELECT current_database()").fetchone()[0]
+    conn.execute(
+        PEOPLE.format(tenant=int(tenant), seller=tenant_role(environment, tenant, "seller"))
+    )
     _grant_staff(conn, tenant, app)  # again after each migration: new tables need the grant
+    _grant_seller(conn, tenant, app)
     conn.execute("SET LOCAL search_path = DEFAULT")
 
 

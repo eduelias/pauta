@@ -10,6 +10,12 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Changed
+
+- **Base do acesso de parceiros.** Regras no Postgres limitam os dados aos clientes
+  atribuídos ao parceiro. O cadastro de cliente e a edição inicial do pedido têm testes
+  de isolamento; convites de parceiros ainda não estão disponíveis nesta etapa.
+
 ## [1.23.2] - 2026-12-14
 
 ### Fixed
