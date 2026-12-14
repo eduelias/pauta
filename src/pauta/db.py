@@ -82,6 +82,7 @@ CAMPAIGN_URL_ID = (
     r"/campaigns/(\d+)",
 )
 EXPORT_TABLES = (
+    "client_state_event",
     "billing",
     "campaign",
     "review",
@@ -133,6 +134,10 @@ MAX_OPTION = 60
 
 class Invalid(ValueError):
     """A field the user should fix; the message says which and why (in Portuguese)."""
+
+
+class InactiveClient(Invalid):
+    """New work was refused because the client is inactive."""
 
 
 class NotFound(LookupError):
@@ -626,6 +631,12 @@ class Store:
             reqs = self._requests(db, "WHERE r.client=?", (cid,))
             billing = self._billing(db, dict(row))
             payments = self._payments(db, cid)
+            state_history = db.execute(
+                "SELECT e.state, e.account, e.at, a.name AS account_name "
+                "FROM client_state_event e LEFT JOIN account a ON a.id=e.account "
+                "WHERE e.client=? ORDER BY e.id",
+                (cid,),
+            ).fetchall()
             accounts = db.execute(
                 "SELECT account_id AS id, name FROM meta_account WHERE client=? "
                 "ORDER BY name COLLATE NOCASE, account_id",
@@ -636,6 +647,7 @@ class Store:
             "requests": reqs,
             "billing": billing,
             "payments": payments,
+            "state_history": [dict(e) for e in state_history],
             "meta_accounts": [dict(a) for a in accounts],
         }
 
@@ -661,8 +673,28 @@ class Store:
                     tuple(vals.values()),
                 ).fetchone()[0]
             else:
-                if not db.execute("SELECT 1 FROM client WHERE id=?", (cid,)).fetchone():
+                old = db.execute(
+                    "SELECT state FROM client WHERE id=? FOR UPDATE", (cid,)
+                ).fetchone()
+                if not old:
                     raise NotFound("cliente não encontrado")
+                if "state" in vals and vals["state"] != old["state"]:
+                    if (
+                        vals["state"] == "Encerrado"
+                        and db.execute(
+                            "SELECT 1 FROM post WHERE client=? "
+                            "AND status IN ('scheduled','publishing') LIMIT 1",
+                            (cid,),
+                        ).fetchone()
+                    ):
+                        raise Invalid(
+                            "resolva as publicações agendadas e aguarde as que estão saindo "
+                            "antes de inativar o cliente"
+                        )
+                    db.execute(
+                        "INSERT INTO client_state_event(client,state,account) VALUES (?,?,?)",
+                        (cid, vals["state"], by),
+                    )
                 if vals:
                     sets = ", ".join(f"{k}=?" for k in vals)
                     db.execute(
@@ -674,17 +706,17 @@ class Store:
         return self.client(cid)
 
     def delete_client(self, cid: int, with_requests: bool = False) -> int:
-        """Delete a client. One with requests is only deleted together with them (and their
-        timelines) when asked to; returns how many requests went with it."""
-        with self.db() as db:
-            if not db.execute("SELECT 1 FROM client WHERE id=?", (cid,)).fetchone():
-                raise NotFound("cliente não encontrado")
-            n = db.execute("SELECT COUNT(*) FROM request WHERE client=?", (cid,)).fetchone()[0]
-            if n and not with_requests:
-                raise Invalid("este cliente tem pedidos; marque-o como Encerrado")
-            db.execute("DELETE FROM request WHERE client=?", (cid,))  # events cascade
-            db.execute("DELETE FROM client WHERE id=?", (cid,))
-        return n
+        """Kept for older callers; client history must never be deleted."""
+        raise Invalid("exclusão permanente desativada; atualize a página e use Inativar")
+
+    @staticmethod
+    def require_available_client(db, cid: int) -> None:
+        # Serialize new work with inactivation, including scheduling and publisher claims.
+        row = db.execute("SELECT state FROM client WHERE id=? FOR SHARE", (cid,)).fetchone()
+        if not row:
+            raise NotFound("cliente não encontrado")
+        if row["state"] == "Encerrado":
+            raise InactiveClient("cliente inativo; reative-o antes de iniciar novos trabalhos")
 
     # ---- Meta ad accounts (decision 8, phase 2) --------------------------------------------
     # Every ad account the connected system user reads, and the Pauta client each belongs to.
@@ -1871,6 +1903,7 @@ class Store:
         says "alerta", and the timeline names the Pauta as its author)."""
         with self.db() as db:
             vals = clean(REQUEST_FIELDS, data, db, partial=False)
+            self.require_available_client(db, vals.get("client"))
             if not vals.get("what"):
                 raise Invalid("descreva o que precisa ser feito")
             vals.setdefault("status", "todo")
@@ -1910,6 +1943,8 @@ class Store:
             if "what" in vals and not vals["what"]:
                 raise Invalid("descreva o que precisa ser feito")
             changed = {k: v for k, v in vals.items() if old[k] != v}
+            if "client" in changed:
+                self.require_available_client(db, changed["client"])
             if changed.get("status") == "done" and not (changed.get("done_on") or old["done_on"]):
                 changed["done_on"] = team_today().isoformat()
             if not changed:

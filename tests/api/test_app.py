@@ -125,10 +125,10 @@ def test_request_flow(team):
     assert call(f"{base}/api/requests/{r['id']}", cookie=piero, method="DELETE")[0] == 403
     assert call(f"{base}/api/clients/{c['id']}", cookie=nato, method="DELETE")[0] == 400
     assert call(f"{base}/api/requests/{r['id']}", cookie=nato, method="DELETE")[0] == 200
-    assert call(f"{base}/api/clients/{c['id']}", cookie=nato, method="DELETE")[0] == 200
+    assert call(f"{base}/api/clients/{c['id']}", cookie=nato, method="DELETE")[0] == 400
 
 
-def test_admin_deletes_a_client_with_its_requests(team):
+def test_staff_inactivates_client_and_legacy_delete_is_refused(team):
     base, nato, piero, _ = team
     c = call(f"{base}/api/clients", {"name": "Teste", "ads_page": "fb.com/ads/x"}, nato)[1]
     assert c["ads_page"] == "fb.com/ads/x"
@@ -137,9 +137,13 @@ def test_admin_deletes_a_client_with_its_requests(team):
     assert call(url, cookie=piero, method="DELETE")[0] == 403  # members can't
     assert call(f"{base}/api/clients/{c['id']}", cookie=nato, method="DELETE")[0] == 400
     status, doc, _ = call(url, cookie=nato, method="DELETE")
-    assert status == 200 and doc == {"ok": True, "requests_deleted": 1}
-    assert call(f"{base}/api/requests", cookie=nato)[1] == []
-    assert call(url, cookie=nato, method="DELETE")[0] == 404
+    assert status == 400 and "Inativar" in doc["error"]
+    status, inactive, _ = call(url, {"state": "Encerrado"}, piero, "PATCH")
+    assert status == 200 and inactive["state"] == "Encerrado"
+    assert inactive["state_history"][-1]["account_name"] == "Piero"
+    assert len(call(f"{base}/api/requests", cookie=nato)[1]) == 1
+    assert call(f"{base}/api/requests", {"client": c["id"], "what": "b"}, piero)[0] == 400
+    assert call(url, {"state": "Ativo"}, piero, "PATCH")[0] == 200
 
 
 def test_cross_origin_writes_refused(team):

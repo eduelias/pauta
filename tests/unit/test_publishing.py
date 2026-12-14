@@ -81,6 +81,29 @@ def an_account(posts, client, connected=True):
 # ---- the image and the caption ---------------------------------------------------------------
 
 
+def test_inactivation_requires_resolving_posts_and_blocks_new_publication(store, posts, client):
+    an_account(posts, client)
+    p = draft(posts, client, status="scheduled", due="2027-01-05T12:00:00Z")
+    with pytest.raises(Invalid, match="publicações agendadas"):
+        store.save_client({"state": "Encerrado"}, client)
+    assert store.client(client)["state"] == "Ativo"
+    assert store.client(client)["state_history"] == []
+    posts.update(p["id"], {"status": "draft", "due": ""})
+    assert posts.claim(p["id"])
+    with pytest.raises(Invalid, match="publicações agendadas"):
+        store.save_client({"state": "Encerrado"}, client)
+    posts.mark(p["id"], status="failed")
+    store.save_client({"state": "Encerrado"}, client)
+    with pytest.raises(Invalid, match="inativo"):
+        posts.claim(p["id"])
+    with pytest.raises(Invalid, match="inativo"):
+        posts.update(p["id"], {"status": "scheduled", "due": "2027-01-05T12:00:00Z"})
+    assert "inativo" in posts.post(p["id"])["blocked"]
+    store.save_client({"state": "Ativo"}, client)
+    assert posts.due("2028-01-01 00:00:00") == []
+    assert posts.post(p["id"])["status"] == "failed"
+
+
 def test_a_jpegs_size_comes_from_its_frame_header():
     assert publishing.jpeg_size(jpeg(1080, 1350)) == (1080, 1350)
     assert publishing.jpeg_size(jpeg(1440, 754)) == (1440, 754)

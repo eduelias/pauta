@@ -315,7 +315,8 @@ class Posts:
     # ---- connections and accounts ---------------------------------------------------------
 
     _ACCOUNT = (
-        "SELECT g.*, c.name AS client_name, COALESCE(n.state, '') AS state FROM ig_account g "
+        "SELECT g.*, c.name AS client_name, c.state AS client_state, "
+        "COALESCE(n.state, '') AS state FROM ig_account g "
         "LEFT JOIN client c ON c.id=g.client "
         "LEFT JOIN ig_connection n ON n.business_id=g.business_id AND g.business_id<>'' "
     )
@@ -432,6 +433,7 @@ class Posts:
 
     def _ready(self, db, post_client: int, ig_id: str) -> dict:
         """The post's account, when the post can go out; Invalid with the reason otherwise."""
+        self.store.require_available_client(db, post_client)
         account = self._account(db, ig_id) if ig_id else None
         why = why_not(post_client, account)
         if why:
@@ -445,7 +447,8 @@ class Posts:
     # ---- posts ----------------------------------------------------------------------------
 
     _POST = (
-        "SELECT p.*, c.name AS client_name, a.name AS by_name, g.username AS ig_username, "
+        "SELECT p.*, c.name AS client_name, c.state AS client_state, "
+        "a.name AS by_name, g.username AS ig_username, "
         "g.ig_id AS ig_known, g.client AS ig_client, g.business_id AS ig_business, "
         "n.state AS ig_state FROM post p JOIN client c ON c.id=p.client "
         "LEFT JOIN account a ON a.id=p.account LEFT JOIN ig_account g ON g.ig_id=p.ig_id "
@@ -463,6 +466,8 @@ class Posts:
             {"client": client, "business_id": business, "state": state or ""} if known else None
         )
         post["blocked"] = why_not(post["client"], account) if post["status"] in EDITABLE else ""
+        if post["status"] in EDITABLE and post["client_state"] == "Encerrado":
+            post["blocked"] = "cliente inativo; reative-o antes de publicar"
         return post
 
     def posts(self) -> list[dict]:
@@ -602,6 +607,10 @@ class Posts:
     def claim(self, pid: int) -> bool:
         """Take the post for publishing; False when someone else has it or it went out."""
         with self.store.db() as db:
+            post = db.execute("SELECT client, status FROM post WHERE id=?", (pid,)).fetchone()
+            if not post or post["status"] not in EDITABLE:
+                return False
+            self.store.require_available_client(db, post["client"])
             done = db.execute(
                 "UPDATE post SET status='publishing', started=?, error='', container='' "
                 f"WHERE id=? AND status IN ({','.join('?' for _ in EDITABLE)})",

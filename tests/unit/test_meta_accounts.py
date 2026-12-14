@@ -121,13 +121,13 @@ def test_link_checks_the_account_and_the_client(store):
     assert store.meta_accounts()[0]["client"] is None
 
 
-def test_deleting_a_client_unlinks_its_accounts(store):
+def test_inactivating_a_client_keeps_its_accounts(store):
     clinic = store.save_client({"name": "Clínica Bem Estar"})
     store.sync_meta_accounts([CLINIC])
     store.link_meta_account("111", clinic["id"])
-    store.delete_client(clinic["id"])
+    store.save_client({"state": "Encerrado"}, clinic["id"])
     rows = store.meta_accounts()
-    assert len(rows) == 1 and rows[0]["client"] is None  # ON DELETE SET NULL
+    assert len(rows) == 1 and rows[0]["client"]["id"] == clinic["id"]
 
 
 def test_suggestion_rules():
@@ -150,7 +150,7 @@ def test_suggest_client_prefers_open_clients_and_is_never_saved(store):
     store.sync_meta_accounts([CLINIC])
     assert store.suggest_client("Clínica Bem Estar") == live["id"]
     assert store.meta_accounts()[0]["client"] is None
-    store.delete_client(live["id"])
+    store.save_client({"state": "Encerrado"}, live["id"])
     assert store.suggest_client("Clínica Bem Estar") == gone["id"]
     assert store.suggest_client("Nada a ver") is None
 

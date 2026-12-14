@@ -192,13 +192,13 @@ def test_a_choice_that_did_not_save_goes_back(desk):
     state = page.locator('[data-seg="state"]')
     expect(state.locator("button.on")).to_have_text("Ativo")
     page.route("**/api/clients/1", fail)
-    state.get_by_role("button", name="Encerrado").click()
+    state.get_by_role("button", name="Inativo", exact=True).click()
     expect(toast).to_have_class("toast err")
     expect(state.locator("button.on")).to_have_text("Ativo")
     page.unroute("**/api/clients/1")
-    state.get_by_role("button", name="Encerrado").click()
+    state.get_by_role("button", name="Inativo", exact=True).click()
     expect(toast).to_have_text("Salvo")
-    expect(state.locator("button.on")).to_have_text("Encerrado")
+    expect(state.locator("button.on")).to_have_text("Inativo")
 
 
 def test_offline_the_buttons_say_so_and_the_error_screen_tries_again(desk):

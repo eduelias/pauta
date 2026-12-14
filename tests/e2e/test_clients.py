@@ -106,32 +106,40 @@ def test_filter_clients_by_state(admin):
     expect(cards).to_have_count(4)
 
 
-def test_delete_a_client_with_requests_needs_its_name(admin):
+def test_inactivate_and_reactivate_keeps_client_history(admin):
     base, store, page = admin
     c = store.save_client({"name": "Açougue Bom de Corte"})
     store.create_request({"client": c["id"], "what": "teste"}, None)
     page.goto(f"{base}/#/cliente/{c['id']}")
-    page.get_by_role("button", name="Excluir cliente").click()
-    dialog = page.locator("#delc")
-    expect(dialog).to_contain_text("e o pedido")
-    go = dialog.get_by_role("button", name="Excluir", exact=True)
-    expect(go).to_be_disabled()
-    dialog.locator("input[name=confirm]").fill("açougue")
-    expect(go).to_be_disabled()
-    dialog.locator("input[name=confirm]").fill(" açougue bom  de corte ")  # case and spaces ok
-    expect(go).to_be_enabled()
-    go.click()
-    expect(page).to_have_url(re.compile(r"#/clientes$"))
-    expect(page.locator(".toast")).to_contain_text("excluídos")
-    assert store.clients() == [] and store.requests() == []
+    expect(page.get_by_role("button", name="Excluir cliente")).to_have_count(0)
+    page.get_by_role("button", name="Inativar cliente").click()
+    dialog = page.locator("#clientstate")
+    expect(dialog).to_contain_text("pagamentos")
+    dialog.get_by_role("button", name="Inativar", exact=True).click()
+    expect(page.locator("#cname")).to_contain_text("Inativo")
+    expect(
+        page.locator(".client-hero").get_by_role("link", name="Novo pedido", exact=True)
+    ).to_have_count(0)
+    expect(page.locator("#statehistory")).to_contain_text("Renato Lima")
+    assert len(store.clients()) == len(store.requests()) == 1
+    page.goto(f"{base}/#/clientes?s=Encerrado")
+    expect(page.locator("#grid .ccard")).to_have_count(1)
+    expect(page.locator("#states button.on")).to_contain_text("Inativos")
+    page.goto(f"{base}/#/cliente/{c['id']}")
+    page.get_by_role("button", name="Reativar cliente").click()
+    page.locator("#clientstate").get_by_role("button", name="Reativar", exact=True).click()
+    expect(page.locator("#cname")).to_contain_text("Ativo")
+    expect(
+        page.locator(".client-hero").get_by_role("link", name="Novo pedido", exact=True)
+    ).to_be_visible()
 
 
 def test_cancel_keeps_the_client(admin):
     base, store, page = admin
     c = store.save_client({"name": "Fica"})
     page.goto(f"{base}/#/cliente/{c['id']}")
-    page.get_by_role("button", name="Excluir cliente").click()
-    page.locator("#delc").get_by_role("button", name="Cancelar").click()
+    page.get_by_role("button", name="Inativar cliente").click()
+    page.locator("#clientstate").get_by_role("button", name="Cancelar").click()
     expect(page.locator("#modal")).to_be_hidden()
     assert len(store.clients()) == 1
 
@@ -184,6 +192,7 @@ def portfolio(store):
     nothing to order by but its name: no segment, no date, no request."""
 
     def client(name, requests=(), **fields):
+        state = fields.pop("state", "Ativo")
         c = store.save_client({"name": name, **fields})
         for status, days in requests:
             r = store.create_request({"client": c["id"], "what": "x"}, None)
@@ -193,7 +202,7 @@ def portfolio(store):
                     "UPDATE request SET status=?, created=? WHERE id=?",
                     (status, at.strftime("%Y-%m-%d %H:%M:%S"), r["id"]),
                 )
-        return c
+        return store.save_client({"state": state}, c["id"])
 
     client(OTICA)
     client(
@@ -275,7 +284,7 @@ def test_clients_in_the_order_asked_for(admin):
     expect(turn).to_have_text("Ativos primeiro")
     expect(names).to_have_text([BISTRO, OFICINA, OTICA, ACADEMIA, ARMAZEM])
     turn.click()
-    expect(turn).to_have_text("Encerrados primeiro")
+    expect(turn).to_have_text("Inativos primeiro")
     expect(names).to_have_text([ARMAZEM, ACADEMIA, BISTRO, OFICINA, OTICA])
 
     # the order is kept with the state filter and the search, and after a reload

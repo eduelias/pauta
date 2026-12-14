@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from urllib.parse import parse_qs, urlparse
-
+from ..db import Invalid
 from ..meta import MetaError
 from . import ID, META_DOWN, _stale, finance_visible
 
@@ -65,7 +64,4 @@ def install(route, store, auth, drive, meta):
 
     @route("DELETE", f"/api/clients/{ID}", "admin")
     def delete_client(self, viewer, _body, cid):
-        query = parse_qs(urlparse(self.path).query)
-        with_requests = query.get("with_requests") == ["1"]
-        n = store.delete_client(int(cid), with_requests=with_requests)
-        return {"ok": True, "requests_deleted": n}
+        raise Invalid("exclusão permanente desativada; atualize a página e use Inativar")
