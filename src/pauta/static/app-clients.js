@@ -239,11 +239,14 @@ async function viewClient(_q, id) {
 // Resumo do período: what was done for the client and what came of it, for a renewal talk.
 // The numbers are the client's Visão geral row (the same rules and the same period picker);
 // the pedidos are the ones finished in the period, newest first.
+let clientSummarySeq = 0;
 async function clientSummary(c, st) {
+  const box = $("#cresumo");
+  if (!box) return;
+  const seq = ++clientSummarySeq;
   const [since, until] = periodDates(st.p, st);
   const doc = metaVisible() ? await api("GET", `/api/campaigns/overview?since=${since}&until=${until}`) : null;
-  const box = $("#cresumo");
-  if (!box) return;  // the person left the client's page meanwhile
+  if (!box.isConnected || seq !== clientSummarySeq) return;  // left the page or picked another period
   const row = doc?.clients.find((x) => x.id === c.id);
   const done = c.requests.filter((r) => r.status === "done" && r.done_on >= since && r.done_on <= until)
     .sort((a, b) => b.done_on.localeCompare(a.done_on) || b.id - a.id);

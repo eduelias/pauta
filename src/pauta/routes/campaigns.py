@@ -24,6 +24,7 @@ from ..db import (
     NotFound,
     cents_per,
     period_results,
+    suggest,
     valid_date,
 )
 from ..meta import NOT_CONNECTED, MetaError
@@ -92,6 +93,9 @@ def install(route, store, auth, drive, meta):
         except MetaError:
             return {}
 
+    # what a day of one client's campaigns carries (the client report's chart)
+    DAY_FIELDS = ("day", "spend_cents", "link_clicks", "results", "result_indicator")
+
     @route("GET", "/api/campaigns")
     def campaigns(self, viewer, _body):
         """Every client with a tracked campaign or a linked ad account. Each comes
@@ -106,9 +110,10 @@ def install(route, store, auth, drive, meta):
         `accounts` is the client's linked ad accounts with the balance from Meta's
         cached list (null when Meta won't say). `include_skipped=1` adds the campaigns
         marked Não acompanhar (so an admin can bring one back); `client=<id>` keeps one
-        client's. `last_sync` says how fresh the stored numbers are, `sync_error` what
-        the last pass ran into ("" when it went well) and `syncing` whether a pass is
-        under way (Atualizar agora polls this until it ends). `seen` counts the
+        client's, each campaign with its `days` in the period. `last_sync` says how
+        fresh the stored numbers are, `sync_error` what the last pass ran into ("" when
+        it went well) and `syncing` whether a pass is under way (Atualizar agora polls
+        this until it ends). `seen` counts the
         clients with campaigns only: Visto hoje needs an active one."""
         since, until, today = _period(self)
         q = parse_qs(urlparse(self.path).query)
@@ -122,9 +127,16 @@ def install(route, store, auth, drive, meta):
                 clients.append({**r["client"], "campaigns": []})
         client = q.get("client", [""])[0]
         if client:
-            if not client.isdigit():
+            if not (client.isascii() and client.isdigit()):
                 raise Invalid("cliente inválido")
             clients = [c for c in clients if c["id"] == int(client)]
+            # one client (its page, its report): each campaign's days too, for the chart
+            for c in clients:
+                for k in c["campaigns"]:
+                    k["days"] = [
+                        {f: d[f] for f in DAY_FIELDS}
+                        for d in store.campaign(k["id"], since, until)["days"]
+                    ]
         pairs = [
             (k["account_id"], k["meta_id"])
             for c in clients
@@ -497,13 +509,16 @@ def install(route, store, auth, drive, meta):
         a suggested client by name (never saved: the admin picks). Accounts kept from
         an earlier read but missing now come last, with `stale` and no numbers."""
         rows = {r["id"]: r for r in store.meta_accounts()}
-        names = {c["id"]: c["name"] for c in store.clients()}
+        clients = store.clients()
+        names = {c["id"]: c["name"] for c in clients}
+        ordered = sorted(clients, key=lambda c: (c["state"] == "Encerrado", c["name"].casefold()))
+        candidates = [(c["id"], c["name"]) for c in ordered]
         portfolios = {c["business_id"]: c["business_name"] for c in meta.connections()}
         out = []
         for a in accounts:
             row = rows.pop(a["id"], None)
             client = row["client"] if row else None
-            sid = None if client else store.suggest_client(a["name"])
+            sid = None if client else suggest(a["name"], candidates)
             suggested = {"id": sid, "name": names[sid]} if sid in names else None
             out.append({**a, "client": client, "suggested": suggested, "stale": False})
         for row in rows.values():

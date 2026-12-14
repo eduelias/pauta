@@ -616,3 +616,32 @@ def test_a_disconnect_keeps_the_accounts_and_their_clients(linked, fake_ig, stor
     pub = Publisher(Posts(store), ig, base, clock=lambda: soon + timedelta(seconds=5))
     (out,) = pub.tick()
     assert (out["id"], out["status"]) == (post["id"], "published")
+
+
+def test_truncated_jpeg_and_non_ascii_length_are_rejected(linked, store):
+    import socket
+    from urllib.parse import urlparse
+
+    base, _nato, piero, _client = linked
+    u = urlparse(base)
+    part = jpeg()
+    # declared Content-Length larger than bytes actually sent -> 400, no file kept
+    head = (
+        f"POST /api/posts/media HTTP/1.0\r\nHost: {u.netloc}\r\n"
+        f"Cookie: {piero}\r\nContent-Type: image/jpeg\r\n"
+        f"Content-Length: {len(part) + 5000}\r\n\r\n"
+    ).encode()
+    with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+        s.sendall(head + part)
+        s.shutdown(socket.SHUT_WR)
+        reply = s.recv(4096)
+    assert reply.startswith(b"HTTP/1.0 400")
+    assert not list(Posts(store).media_dir.glob("*")) if Posts(store).media_dir.exists() else True
+    # Unicode superscript digit in Content-Length -> 411, not 500
+    bad = (
+        f"POST /api/posts/media HTTP/1.0\r\nHost: {u.netloc}\r\n"
+        f"Cookie: {piero}\r\nContent-Type: image/jpeg\r\nContent-Length: ²\r\n\r\n"
+    ).encode()
+    with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+        s.sendall(bad)
+        assert s.recv(4096).startswith(b"HTTP/1.0 411")

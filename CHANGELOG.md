@@ -10,8 +10,89 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Changed
+
+- **Preparação para Postgres.** O trabalho de migração incorpora as correções da versão
+  1.22.3 e mantém os testes de sessões, publicações, relatórios e financeiro no Postgres.
+  A troca em produção continua condicionada à verificação de importação, backup e restauração.
+
+## [1.22.3] - 2026-12-14
+
+### Changed
+
+- **Publicações em produção.** A Meta aprovou o app de publicação em 11/12/2026, e a
+  produção passou a ter o módulo ligado (configuração no du7, sem mudança de código).
+  A documentação de deploy e a da revisão do app dizem como ficou.
+
+### Fixed
+
+- **Segurança e sessões.** Registrar uma nova passkey agora falha se a conta saiu de todos os
+  aparelhos ou foi desativada no meio da etapa; links de mudança feitos no domínio antigo passam
+  a cair ao sair; `/api/invite/<token>` e `/api/move/<token>` entram no limite de taxa, e o
+  limitador respeita a janela de cada balde sem crescer sem limite.
+- **Publicações no Instagram.** Evita corrida entre o agendador e "Publicar agora", trata queda
+  de rede ou erro 5xx em `media_publish` (e estado `PUBLISHED` de vídeo) como resultado incerto
+  em vez de mandar tentar de novo, protege a exclusão durante o envio, rejeita JPEGs cortados no
+  meio e isola falhas por publicação no agendador.
+- **Integrações, backups e banco.** Gravação de tokens do OneDrive e da Meta passa a ocorrer sob
+  lock com arquivo temporário único; backups do SQLite agora gravam em `.tmp` antes de substituir
+  o destino; notificações push usam uma fila com thread única; consultas do Financeiro, Meta e
+  `insight(day)` foram otimizadas e o total em aberto arredondado em centavos; alerta de
+  resultados caindo a zero também dispara quando o investimento diminuiu.
+- **Telas e celular.** Corrigidos atrasos de rede que podiam trocar dados entre clientes ou
+  sobrescrever telas em Publicações, Campanhas e Financeiro; logo da Pauta volta a aparecer na
+  imagem copiada dos relatórios; Configurações e Publicações ficam acessíveis no celular (PWA);
+  tocar em uma notificação não foca mais uma aba de relatório público `/r/`.
+
+## [1.22.2] - 2026-12-10
+
+### Changed
+
+- **A Pauta pede menos à Meta.** O alcance dos períodos que já terminaram (Ontem, Últimos 7
+  e 30 dias, Mês passado) é lido de novo a cada seis horas, não a cada hora; Este mês e Hoje
+  continuam de hora em hora. Entre 01:00 e 06:00 (horário de São Paulo, `PAUTA_TZ`) a
+  sincronização roda a cada três horas. Juntas, as duas mudanças cortam perto de um terço das
+  chamadas diárias à Meta.
+
+## [1.22.1] - 2026-12-07
+
+### Fixed
+
+- **Nada mais vaza para a direita no celular.** Um link colado num pedido ou num cliente (do
+  Drive, do Meta) e nomes de cliente longos esticavam o cartão além da tela, e era preciso
+  rolar para o lado para ver o fim (o status, em Pedidos). Agora o link e o nome quebram
+  dentro do cartão, no Painel, em Pedidos, na página do pedido e na do cliente.
+
+## [1.22.0] - 2026-12-06
+
+### Changed
+
+- **Os relatórios seguem o tema da Pauta.** A tela do relatório (da campanha e do cliente) e
+  a cópia do cliente ficam escuras quando o celular está no modo escuro, como o resto do
+  app. A imagem copiada para o WhatsApp e a impressão continuam no cartão claro, para todo
+  cliente receber o mesmo.
+
+## [1.21.0] - 2026-12-04
+
 ### Added
 
+- **Relatório do cliente: gráfico por dia.** Abaixo dos totais, uma coluna por dia com um
+  pedaço por campanha, na cor da barra dela: os resultados de cada dia quando as campanhas
+  contam a mesma coisa, ou o investimento de cada dia quando não contam. O dia de hoje
+  aparece mais claro, porque os números da Meta ainda mudam. Uma campanha mantém a cor
+  quando outra é tirada do cartão. `GET /api/campaigns?client=<id>` passa a trazer os dias
+  de cada campanha no período.
+
+## [1.20.0] - 2026-12-04
+
+### Added
+
+- **Relatório do cliente.** Na Visão geral e no Resumo do período do cliente, o botão
+  **Relatório** abre um cartão com todas as campanhas que tiveram investimento no período:
+  os totais (investimento, cliques no link e, quando as campanhas contam a mesma coisa,
+  os resultados) e uma barra colorida por campanha, com o que cada uma gastou e entregou.
+  Um toque no nome de uma campanha a tira do cartão. **Copiar imagem** e **Abrir conversa**
+  funcionam como no relatório de uma campanha; este ainda não tem link público.
 - **Publicações (beta, só onde o app do Instagram estiver configurado).** Um módulo novo,
   com integração própria e separada da de Campanhas: um administrador conecta o Instagram
   uma vez por portfólio (login da Meta), todas as contas profissionais que o portfólio
@@ -998,6 +1079,12 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.19.0...HEAD
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.22.3...HEAD
+[1.22.3]: https://github.com/eduelias/pauta/compare/v1.22.2...v1.22.3
+[1.22.2]: https://github.com/eduelias/pauta/compare/v1.22.1...v1.22.2
+[1.22.1]: https://github.com/eduelias/pauta/compare/v1.22.0...v1.22.1
+[1.22.0]: https://github.com/eduelias/pauta/compare/v1.21.0...v1.22.0
+[1.21.0]: https://github.com/eduelias/pauta/compare/v1.20.0...v1.21.0
+[1.20.0]: https://github.com/eduelias/pauta/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/eduelias/pauta/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/eduelias/pauta/releases/tag/v1.18.0

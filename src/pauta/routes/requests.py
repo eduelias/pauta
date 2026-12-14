@@ -72,7 +72,8 @@ def install(route, store, auth, drive, meta):
             with contextlib.suppress(DriveError, OSError):  # no thumbnail yet: the page asks
                 _cached_thumbnail(fid, item["id"])
 
-        scope.thread(work, name="thumb-warm").start()
+        with contextlib.suppress(RuntimeError):
+            scope.thread(work, name="thumb-warm").start()
 
     def _forget_thumbnail(fid: int) -> None:
         for p in thumbs.glob(f"{fid}.*"):
@@ -118,7 +119,7 @@ def install(route, store, auth, drive, meta):
         self.close_connection = True
         folder = store.file_folder(int(rid))
         length = (self.headers.get("Content-Length") or "").strip()
-        if not length.isdigit():
+        if not (length.isascii() and length.isdigit()):
             raise Reply(411, {"error": "envie o tamanho do arquivo"})
         name = unquote(self.headers.get("X-File-Name") or "").strip()
         if not name:

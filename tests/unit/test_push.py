@@ -200,3 +200,17 @@ def test_forgetting_devices(store, people):
     assert store.push_targets(piero) == kept[2:]
     store.push_forget(account=nato)  # signed out everywhere
     assert store.push_targets(piero) == []
+
+
+def test_tell_others_survives_thread_start_error(store, people, monkeypatch):
+    import threading
+
+    nato, piero, _ = people
+    store.push_subscribe(piero, APPLE + "/piero")
+    p = Push(store)
+
+    def no_threads(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", no_threads)
+    p.tell_others(nato)  # must not raise after a committed write

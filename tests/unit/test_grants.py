@@ -19,7 +19,7 @@ def two_tenants(database):
         c.execute("TRUNCATE t2.client RESTART IDENTITY CASCADE")
         c.execute(
             "INSERT INTO control.account(id, name, handle, email) VALUES "
-            "(1, 'Ana', 'h1', 'Ana@Example.com'), (2, 'Bruno', 'h2', ''), (3, 'Carla', 'h3', '')"
+            "(1, 'Ana', 'h1', ' Ana@Example.com '), (2, 'Bruno', 'h2', ''), (3, 'Carla', 'h3', '')"
         )
         c.execute(
             "INSERT INTO control.membership(account, tenant, role, is_admin) VALUES "

@@ -457,3 +457,20 @@ def test_a_pedido_an_alert_opened_says_so_on_its_timeline(store):
     events = [(e["kind"], e["text"], e["account"]) for e in r["events"]]
     assert events == [("created", "alerta", None)]
     assert r["created_by"] is None and r["status"] == "todo" and r["priority"] == "Média"
+
+
+def test_finance_owed_has_no_float_drift(store):
+    a = store.save_client({"name": "Cliente A"})["id"]
+    b = store.save_client({"name": "Cliente B"})["id"]
+    store.set_billing(a, {"amount": 100.10}, None)
+    store.set_billing(b, {"amount": 200.20}, None)
+    store.add_payment(a, {"paid_on": "2026-01-01", "amount": 100.10}, None)
+    store.add_payment(b, {"paid_on": "2026-01-01", "amount": 200.20}, None)
+    fin = store.finance(today=date(2026, 2, 10))
+    assert fin["owed"] == 300.3
+
+
+def test_comment_strips_nul_and_bidi_characters(store, client):
+    r = new_request(store, client)
+    out = store.comment(r["id"], "oi\x00 \u202emundo", None)
+    assert out["events"][-1]["text"] == "oi mundo"

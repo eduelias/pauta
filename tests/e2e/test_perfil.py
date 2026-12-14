@@ -350,3 +350,13 @@ def test_a_start_screen_out_of_sight_falls_back_to_the_painel(live, device):
     with pg.control() as conn:
         row = conn.execute("SELECT start, whatsapp FROM account WHERE id=1").fetchone()
     assert tuple(row) == ("campanhas", "31600000000")
+
+
+def test_phone_can_reach_configuracoes_from_perfil(live, device):
+    base, auth, _store = live
+    phone = device(viewport={"width": 390, "height": 844})
+    page = join(lambda: phone, base, auth, "Renato Lima", admin=True).page
+    page.goto(f"{base}/#/perfil")
+    expect(page.get_by_role("heading", name="Perfil")).to_be_visible()
+    page.get_by_role("link", name="Configurações").click()
+    expect(page.get_by_role("heading", name="Configurações")).to_be_visible()

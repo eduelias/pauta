@@ -693,3 +693,70 @@ def test_the_export_has_the_connections_and_the_accounts(store):
     assert store.table("ig_connection") == [] and store.table("ig_account") == []
     with pytest.raises(Invalid):
         store.table("ig_profile")
+
+
+def test_tick_does_not_overwrite_already_claimed_post(ig_on, fake_ig, posts, client, monkeypatch):
+    ig_on.at(ORIGIN)
+    connect(ig_on, fake_ig, posts, client)
+    p = draft(posts, client, status="scheduled", due="2020-01-01T10:00:00Z")
+    real_due = posts.due
+
+    def racing_due(at=None):
+        ids = real_due(at)
+        posts.claim(p["id"])  # another thread claimed it right after due()
+        return ids
+
+    monkeypatch.setattr(posts, "due", racing_due)
+    pub = Publisher(posts, ig_on, ORIGIN)
+    assert pub.tick() == []
+    assert posts.post(p["id"])["status"] == "publishing"
+
+
+def test_publish_network_error_on_media_publish_marks_unsure(
+    ig_on, fake_ig, posts, client, monkeypatch
+):
+    ig_on.at(ORIGIN)
+    connect(ig_on, fake_ig, posts, client)
+    p = draft(posts, client)
+    monkeypatch.setattr(ig_on, "create_container", lambda *_a, **_kw: "c1")
+    monkeypatch.setattr(ig_on, "wait_ready", lambda *_a, **_kw: None)
+
+    def drop(*_a, **_kw):
+        raise InstagramError("fora do ar", step="network", status=503)
+
+    monkeypatch.setattr(ig_on, "publish", drop)
+    res = publish(posts, ig_on, p["id"], ORIGIN)
+    assert res["status"] == "failed" and res["error"] == publishing.UNSURE
+
+
+def test_advance_handles_published_state_as_unsure(ig_on, fake_ig, posts, client, monkeypatch):
+    ig_on.at(ORIGIN)
+    connect(ig_on, fake_ig, posts, client)
+    p = video(posts, client)
+    monkeypatch.setattr(ig_on, "create_container", lambda *_a, **_kw: "c1")
+    publish(posts, ig_on, p["id"], ORIGIN)
+
+    monkeypatch.setattr(ig_on, "container_state", lambda *_a: "PUBLISHED")
+    res = publishing.advance(posts, ig_on, p["id"])
+    assert res["status"] == "failed" and res["error"] == publishing.UNSURE
+
+
+def test_tick_isolates_an_unexpected_error_to_one_post(ig_on, fake_ig, posts, client, monkeypatch):
+    ig_on.at(ORIGIN)
+    connect(ig_on, fake_ig, posts, client)
+    bad = draft(posts, client, status="scheduled", due="2020-01-01T10:00:00Z")
+    good = draft(posts, client, status="scheduled", due="2020-01-01T10:01:00Z")
+    monkeypatch.setattr(ig_on, "create_container", lambda *_a, **_kw: "c1")
+    monkeypatch.setattr(ig_on, "wait_ready", lambda *_a, **_kw: None)
+    monkeypatch.setattr(ig_on, "publish", lambda *_a, **_kw: "m1")
+    monkeypatch.setattr(ig_on, "permalink", lambda *_a, **_kw: "https://instagram.com/p/m1")
+    real_publish = publishing.publish
+
+    def flaky(ps, ig, pid, origin):
+        if pid == bad["id"]:
+            raise RuntimeError("boom")
+        return real_publish(ps, ig, pid, origin)
+
+    monkeypatch.setattr(publishing, "publish", flaky)
+    Publisher(posts, ig_on, ORIGIN).tick()
+    assert posts.post(good["id"])["status"] == "published"

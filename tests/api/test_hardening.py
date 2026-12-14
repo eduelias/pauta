@@ -333,3 +333,14 @@ def test_the_meta_callback_is_rate_limited(store, auth):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_invite_and_move_lookups_are_rate_limited(store, auth):
+    httpd, base = start(store, auth, RateLimiter({"login": (2, 60)}))
+    try:
+        tok = "a" * 24
+        assert [call(f"{base}/api/invite/{tok}")[0] for _ in range(3)] == [404, 404, 429]
+        assert call(f"{base}/api/move/{tok}")[0] == 429
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

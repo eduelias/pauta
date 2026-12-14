@@ -264,3 +264,31 @@ def test_quota_is_read_once_per_visit_window(drive, fake, monkeypatch):
     assert drive.status(quota=True)["used"] == 0 and fake.quota_reads == 5  # not kept
     drive.disconnect()
     assert drive._quota is None
+
+
+def test_http_turns_incomplete_read_into_drive_error(drive, monkeypatch):
+    import http.client
+    import urllib.request
+
+    def truncated(*_a, **_kw):
+        raise http.client.IncompleteRead(b"partial")
+
+    monkeypatch.setattr(urllib.request, "urlopen", truncated)
+    with pytest.raises(DriveError):
+        drive._http("GET", "http://127.0.0.1:9/x")
+
+
+def test_poll_does_not_resurrect_token_if_disconnected_during_me(drive, fake, monkeypatch):
+    drive.start_connect()
+    fake.approved = True
+    real_graph = drive._graph
+
+    def disconnect_during_me(method, path, *a, **kw):
+        res = real_graph(method, path, *a, **kw)
+        if path.startswith("/me"):
+            drive.disconnect()
+        return res
+
+    monkeypatch.setattr(drive, "_graph", disconnect_during_me)
+    assert drive.poll() == "expired"
+    assert not drive.connected and not drive.token_file.exists()

@@ -57,7 +57,6 @@ EXTENSIONS = ("jpg", "mp4", "mov")
 CHUNK = 256 * 1024  # bytes read from, or written to, a connection at a time
 MOOV_MAX = 32 * 1024 * 1024  # a video's index is a few MB at most
 
-STATUSES = ("draft", "scheduled", "publishing", "published", "failed")
 EDITABLE = ("draft", "scheduled", "failed")  # what a person may still change or publish
 
 TICK_SECONDS = 20
@@ -581,10 +580,12 @@ class Posts:
     def delete(self, pid: int) -> dict:
         """Remove a post from Pauta (never from Instagram: a published one stays there)."""
         post = self.post(pid)
-        if post["status"] == "publishing":
-            raise Invalid("esta publicação está saindo agora; espere um instante")
         with self.store.db() as db:
-            db.execute("DELETE FROM post WHERE id=?", (pid,))
+            done = db.execute(
+                "DELETE FROM post WHERE id=? AND status<>'publishing'", (pid,)
+            ).rowcount
+        if not done:
+            raise Invalid("esta publicação está saindo agora; espere um instante")
         self.forget_media(post["media"])
         return post
 
@@ -608,13 +609,16 @@ class Posts:
             ).rowcount
         return bool(done)
 
-    def mark(self, pid: int, **fields) -> None:
+    def mark(self, pid: int, *, only_status: str | None = None, **fields) -> bool:
         """Set what the publisher learned; with nothing to set, only `updated` moves."""
         allowed = ("status", "container", "media_id", "permalink", "error", "published_at")
         kept = {k: v for k, v in fields.items() if k in allowed}
         sets = ", ".join(f"{k}=?" for k in (*kept, "updated"))
+        where, params = "id=?", [*kept.values(), now(), pid]
+        if only_status is not None:
+            where, params = "id=? AND status=?", [*params, only_status]
         with self.store.db() as db:
-            db.execute(f"UPDATE post SET {sets} WHERE id=?", (*kept.values(), now(), pid))
+            return bool(db.execute(f"UPDATE post SET {sets} WHERE {where}", params).rowcount)
 
     def waiting(self, quiet: int = VIDEO_CHECK_SECONDS) -> list[int]:
         """The videos Instagram is preparing that nobody looked at for `quiet` seconds."""
@@ -682,6 +686,19 @@ def _published(posts: Posts, ig: Instagram, post: dict, conn: str, media_id: str
     return posts.post(post["id"])
 
 
+def _finish_publish(ig: Instagram, conn: str, ig_id: str, container: str) -> str:
+    """Call media_publish; a network drop or 5xx leaves the outcome unknown, so never
+    tell the user to retry blindly (a retry makes a new container and can double-post)."""
+    try:
+        return ig.publish(conn, ig_id, container)
+    except InstagramError as e:
+        if e.step == "network" or e.status >= 500:
+            raise InstagramError(
+                UNSURE, code=e.code, step=e.step, status=e.status, revoked=e.revoked
+            ) from None
+        raise
+
+
 def publish(posts: Posts, ig: Instagram, pid: int, origin: str) -> dict:
     """Publish one post now. Returns the post as it ended: `published`, or `failed` with the
     reason on it (an Instagram refusal is the post's state, not this call's error), or, for
@@ -707,7 +724,7 @@ def publish(posts: Posts, ig: Instagram, pid: int, origin: str) -> dict:
             obs.event("post_waiting", post=pid, kind=post["kind"])
             return posts.post(pid)
         ig.wait_ready(conn, container)
-        media_id = ig.publish(conn, post["ig_id"], container)
+        media_id = _finish_publish(ig, conn, post["ig_id"], container)
     except InstagramError as e:
         return _failed(posts, post, conn, e)
     except Exception:
@@ -739,12 +756,18 @@ def advance(posts: Posts, ig: Instagram, pid: int) -> dict:
                 raise InstagramError(SLOW_VIDEO, step="status")
             posts.mark(pid)  # looked at: the next look is a minute away
             return posts.post(pid)
+        if state == "PUBLISHED":
+            raise InstagramError(UNSURE, step="status")
         if state != "FINISHED":
             obs.event("ig_container_failed", logging.WARNING, state=state)
             raise InstagramError(BAD_VIDEO, step="status")
-        media_id = ig.publish(conn, post["ig_id"], post["container"])
+        media_id = _finish_publish(ig, conn, post["ig_id"], post["container"])
     except InstagramError as e:
         return _failed(posts, post, conn, e)
+    except Exception:
+        posts.mark(pid, status="failed", error=UNSURE)
+        obs.event("post_failed", logging.ERROR, post=pid, step="unknown")
+        raise
     return _published(posts, ig, post, conn, media_id)
 
 
@@ -775,13 +798,18 @@ class Publisher:
         try:
             self.posts.fail_stuck()
             for pid in self.posts.waiting():
-                out.append(advance(self.posts, self.ig, pid))
+                try:
+                    out.append(advance(self.posts, self.ig, pid))
+                except Exception as e:  # noqa: BLE001 - one bad post never stops the rest
+                    obs.event("publisher_failed", logging.ERROR, post=pid, error=type(e).__name__)
             for pid in self.posts.due(_utc(self.clock())):
                 try:
                     out.append(publish(self.posts, self.ig, pid, self.origin))
                 except Invalid as e:  # its account is not connected, or not its client's
-                    self.posts.mark(pid, status="failed", error=str(e))
-                    out.append(self.posts.post(pid))
+                    if self.posts.mark(pid, only_status="scheduled", status="failed", error=str(e)):
+                        out.append(self.posts.post(pid))
+                except Exception as e:  # noqa: BLE001 - one bad post never stops the rest
+                    obs.event("publisher_failed", logging.ERROR, post=pid, error=type(e).__name__)
             now_ = self.clock()
             if self.last_chores is None or now_ - self.last_chores >= timedelta(hours=6):
                 self.last_chores = now_

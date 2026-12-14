@@ -424,11 +424,16 @@ class Auth:
             account = self._move_account(move)
             if not account:
                 raise AuthError("este link de mudança expirou; peça um novo")
+        session_gen: int | None = None
         if account:
             display = account["name"]
             with self._control() as (db, tenant):
-                row = db.execute("SELECT handle FROM account WHERE id=?", (account["id"],))
-                handle = row.fetchone()[0]
+                row = db.execute(
+                    "SELECT handle, session_gen FROM account WHERE id=?", (account["id"],)
+                ).fetchone()
+                handle = row[0]
+                if move is None:
+                    session_gen = row[1]
                 existing = [
                     r[0]
                     for r in db.execute("SELECT id FROM passkey WHERE account=?", (account["id"],))
@@ -463,6 +468,7 @@ class Auth:
             name=display,
             handle=handle,
             account=account["id"] if account else None,
+            session_gen=session_gen,
             move=move,
             rp_id=rp_id,
         )
@@ -498,6 +504,14 @@ class Auth:
                     raise AuthError("este link de mudança expirou; peça um novo")
             if flow["account"]:
                 account_id = flow["account"]
+                ok = db.execute(
+                    f"{MEMBER} WHERE a.id=? AND m.disabled=0 "
+                    "AND (m.expires IS NULL OR m.expires > datetime('now')) "
+                    "AND (CAST(? AS BIGINT) IS NULL OR a.session_gen=?)",
+                    (tenant, account_id, flow["session_gen"], flow["session_gen"]),
+                ).fetchone()
+                if not ok:
+                    raise AuthError("esta etapa expirou; tente de novo")
             else:
                 inv = self._invite_row(db, tenant, flow["invite"])
                 used = db.execute(

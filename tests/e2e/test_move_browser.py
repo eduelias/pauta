@@ -5,6 +5,7 @@ for pauta.genic.dev and pauta.cc: separate origins, separate passkey domains, on
 import pytest
 from playwright.sync_api import expect
 
+import pg
 from appserver import serve
 from pauta.auth import Auth
 
@@ -13,6 +14,11 @@ pytestmark = pytest.mark.e2e
 
 @pytest.fixture()
 def two_addresses(store, drive):
+    with pg.control() as db:
+        db.executemany(
+            "INSERT INTO tenant_host(host, tenant) VALUES (?, 1) ON CONFLICT DO NOTHING",
+            [("new.localhost",), ("old.localhost",)],
+        )
     auth = Auth(store, enabled=True, rp_id="new.localhost,old.localhost", origins=["placeholder"])
     httpd = serve(store, auth, drive)
     port = httpd.server_address[1]

@@ -14,6 +14,11 @@
   or cancelled. Before submitting, the reviewer instructions were rewritten for the
   current flow (portfolio, accounts per client, formats). What is left is to wait, to
   answer Meta if it writes, and to send the reviewer invitation if it asks for access.
+- **Status, 2026-12-11: approved.** Meta approved `instagram_content_publish`,
+  `instagram_basic` and `public_profile` (Advanced Access) without asking for access. The
+  app is published, so any business can connect its Instagram accounts without a role on
+  the app. Production was switched on the same day (deploy/README.md, "Production's
+  publishing app").
 - **The app:** Pauta Publicações (acc), App ID `29400025989594205`, in the Du7 Technology
   Services portfolio. Permissions `instagram_basic` and `instagram_content_publish`, both at
   "Ready for testing" (Standard Access).
@@ -44,7 +49,7 @@ Review) and opened a submission that already lists what will be reviewed:
 3. **The API test calls** to register themselves, which is Meta's side (see below).
 4. **Submit**, then wait. Meta may come back with questions, and may ask for access — see
    the note on reviewer access below.
-5. **Publish the app** once the review passes.
+5. **Publish the app** once the review passes. Done: approved and published on 2026-12-11.
 
 ## The submission, as it stands
 

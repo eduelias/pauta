@@ -207,7 +207,17 @@ app. The ids are the drop-in `/etc/systemd/system/pauta-acc.service.d/instagram.
 committed. The connections' tokens (one per portfolio) are
 `/var/lib/pauta-acc/pauta.db.ig-tokens` and the posts'
 images `/var/lib/pauta-acc/pauta.db.media/`. Without the drop-in or the secret the module
-is off. Check: the journal says `publisher_started` after a restart. Production has neither.
+is off. Check: the journal says `publisher_started` after a restart.
+
+**Production's publishing app** (since 2026-12-11, after Meta approved App Review): the same
+app as acceptance, because a second app would need a review of its own. Its Facebook Login
+for Business settings list both callbacks, `https://acc.pauta.cc/api/instagram/callback`
+and `https://app.pauta.cc/api/instagram/callback`. The ids are the drop-in
+`/etc/systemd/system/pauta.service.d/instagram.conf`, the same two lines as acceptance's;
+the App Secret is `pauta.db.ig-secret` next to production's database (mode 600), rendered
+from the same 1Password item. Since both environments talk to the same app and the same
+Instagram accounts, a post scheduled on acceptance is published for real: schedule real
+posts only on production.
 
 **Another environment** (`dev`): a line in `env_config` in `pauta-deploy-branch` (its port),
 `deploy/pauta-dev.service`, a Caddy block, `dev` in the workflow's `environment` choices, then

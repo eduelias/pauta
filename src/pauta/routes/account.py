@@ -73,7 +73,7 @@ def install(route, store, auth, drive, meta, ig=None):
             raise Reply(400, {"error": "a Pauta não está mudando de endereço"})
         if hint["here"]:
             raise Reply(400, {"error": f"você já está em {hint['to']}"})
-        token, _ = auth.create_move(viewer["account"])
+        token, _ = auth.create_move(viewer["account"], created_by=viewer["account"])
         return {"url": f"{hint['url']}/#/mudar/{token}"}
 
     @route("POST", f"/api/members/{ID}/move", "admin")

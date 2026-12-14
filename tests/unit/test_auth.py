@@ -366,3 +366,24 @@ def test_start_screen_is_one_of_the_screens_or_the_painel(store, auth):
         assert auth.viewer_for(_account(store, aid))["start"] == ""
     assert auth_mod.OPEN_VIEWER["start"] == ""  # local mode has no accounts to keep it on
     assert auth.viewer_for(None)["start"] == ""
+
+
+def test_in_flight_passkey_registration_fails_after_logout_or_disable(store, auth):
+    token, _ = auth.create_invite()
+    opts = auth.register_options(invite=token, name="Ana")
+    acc = auth.register_verify(opts["flow"], SoftPasskey().create(opts["options"]))
+    # logout between options and verify invalidates the flow
+    add_opts = auth.register_options(account=acc)
+    auth.end_sessions(acc["id"])
+    with pytest.raises(AuthError, match="expirou"):
+        auth.register_verify(add_opts["flow"], SoftPasskey().create(add_opts["options"]))
+    # disabling the account between options and verify also invalidates the flow
+    acc = _account(store, acc["id"])
+    add_opts2 = auth.register_options(account=acc)
+    with auth._control() as (db, tenant):
+        db.execute(
+            "UPDATE membership SET disabled=1 WHERE account=? AND tenant=?", (acc["id"], tenant)
+        )
+    with pytest.raises(AuthError, match="expirou"):
+        auth.register_verify(add_opts2["flow"], SoftPasskey().create(add_opts2["options"]))
+    assert len(auth.passkeys(acc["id"])) == 1

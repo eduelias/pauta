@@ -165,10 +165,12 @@ def test_why_numbers_stopped_is_the_admins_to_read(team, fake_meta, monkeypatch)
     ):
         doc = get(base, cookie)
         rows = by_name(doc)
-        assert doc["flagged"] == 1
+        # only `no_data`: the fake's numbers follow the day of the month, so on the 4th to
+        # the 12th the last 7 days cost more per click than the 7 before, and `cost` is due
+        marked = [c["name"] for c in doc["clients"] if "no_data" in {f["key"] for f in c["flags"]}]
+        assert marked == [CLINIC]
         assert rows[CLINIC]["flags"][0] == {"key": "no_data", "level": overview.ACT, "text": text}
         assert "stopped" not in {f["key"] for f in rows[CLINIC]["flags"]}
-        assert rows[BAKERY]["flags"] == []
     fake_meta.revoke(BUSINESS)
     sync_now(base, nato)
     doc = get(base, nato)

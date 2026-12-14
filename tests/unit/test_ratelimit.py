@@ -33,6 +33,21 @@ def test_forgets_idle_addresses_under_a_flood():
     assert len(rl._hits) == 1
 
 
+def test_cleanup_respects_each_buckets_window_and_caps_active_flood():
+    rl = RateLimiter({"short": (5, 10), "long": (1, 1000)})
+    rl.hit("long", "victim", now=0)
+    for i in range(9999):
+        rl.hit("short", f"idle{i}", now=0)
+    rl.hit("short", "trigger", now=50)
+    # "long" is still inside its 1000s window even though "short" (10s) triggered cleanup
+    assert rl.hit("long", "victim", now=50) > 0
+    assert len(rl._hits) == 2
+    # an active flood inside the window is still bounded at 10000 keys
+    for i in range(10050):
+        rl.hit("short", f"active{i}", now=50)
+    assert len(rl._hits) <= 10000
+
+
 def test_defaults_cover_every_account_endpoint():
     assert set(DEFAULT_LIMITS) == {"invite", "register", "login"}
     assert RateLimiter().limits == DEFAULT_LIMITS

@@ -194,10 +194,10 @@ def flags(
             # at the same spend this is the cost rising too: one sentence says both
             text = f"{what} caíram {-ch['volume_pct']}% com o mesmo investimento"
             out.append({"key": "volume", "level": WATCH, "text": text})
-        elif ch["kind"] == "result" and not last["results"] and (ch["spend_pct"] or 0) > 0:
-            # more money and nothing back: there is no cost per result left to compare
-            text = "resultados caíram a zero com mais investimento"
-            out.append({"key": "volume", "level": WATCH, "text": text})
+        elif ch["kind"] == "result" and not last["results"]:
+            # nothing back: there is no cost per result left to compare
+            more = " com mais investimento" if (ch["spend_pct"] or 0) > 0 else ""
+            out.append({"key": "volume", "level": WATCH, "text": f"resultados caíram a zero{more}"})
         elif ch["cost_pct"] is not None and ch["cost_pct"] >= rules["rise_pct"]:
             text = f"custo por {unit} subiu {ch['cost_pct']}% em {FLAG_DAYS} dias"
             out.append({"key": "cost", "level": WATCH, "text": text})

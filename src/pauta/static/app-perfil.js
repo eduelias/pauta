@@ -31,7 +31,7 @@ async function viewProfile() {
   const keys = ME.auth ? await api("GET", "/api/me/passkeys") : [];
   if (!onScreen("#/perfil")) return;
   app.innerHTML = `<div style="max-width:760px">
-    <div class="head"><div><h1>Perfil</h1><p>Como você aparece para o time e como entra na Pauta.</p></div></div>
+    <div class="head"><div><h1>Perfil</h1><p>Como você aparece para o time e como entra na Pauta.</p></div><a class="btn ghost small" href="#/configuracoes">${icon("gear")}Configurações</a></div>
     <section class="panel" id="me">
       <div class="member">${avatar(ME.name, "lg round", ME.avatar)}<div class="who"><b>${esc(ME.name)}${ME.is_admin ? ` <span class="tag accent">${icon("shield")}Admin</span>` : ""}</b>
         <span>${ME.auth ? "Entra com passkey: Face ID, digital ou PIN do aparelho." : "Modo local, sem contas."}</span></div></div>
@@ -96,7 +96,6 @@ async function viewProfile() {
 // under the person signed in. Switching on registers the worker (sw.js), which only shows
 // notifications. On an iPhone the browser offers none of this until the Pauta is installed.
 const pushCapable = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-const b64bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
 async function pushSubscription() {
   const reg = await navigator.serviceWorker.getRegistration();
@@ -109,7 +108,7 @@ async function pushOn() {
   const { key } = await api("GET", "/api/push");
   const reg = await navigator.serviceWorker.register("/sw.js");
   await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64bytes(key) });
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: new Uint8Array(b64u.toBuf(key)) });
   await api("POST", "/api/push", { endpoint: sub.endpoint });
 }
 
