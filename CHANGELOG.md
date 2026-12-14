@@ -10,6 +10,8 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+## [1.25.1] - 2026-12-14
+
 ### Fixed
 
 - Pedidos de clientes inativos ficam no histórico e em Todos, fora do Painel, Quadro e
@@ -1127,7 +1129,8 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.25.0...HEAD
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.25.1...HEAD
+[1.25.1]: https://github.com/eduelias/pauta/compare/v1.25.0...v1.25.1
 [1.25.0]: https://github.com/eduelias/pauta/compare/v1.24.0...v1.25.0
 [1.24.0]: https://github.com/eduelias/pauta/compare/v1.23.2...v1.24.0
 [1.23.2]: https://github.com/eduelias/pauta/compare/v1.23.1...v1.23.2
