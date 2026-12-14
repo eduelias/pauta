@@ -77,7 +77,7 @@ function postRow(p) {
 }
 
 // Where a post can go: an account that has a client and whose portfolio is connected.
-const postable = (doc) => doc.accounts.filter((a) => a.client && a.state === "ok");
+const postable = (doc) => doc.accounts.filter((a) => a.client && a.state === "ok" && a.client_state !== "Encerrado");
 
 // A connection is a portfolio, as on the ads side (Configurações → Meta): one login brings
 // every Instagram account of it, and an admin says which client each account is for. An

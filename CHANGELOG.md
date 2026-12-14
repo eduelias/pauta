@@ -27,6 +27,14 @@ come along, so their headings below have no links.
   A fila confere o acesso novamente antes do envio, e cada pessoa gerencia apenas seus
   aparelhos. Consultas Meta iniciadas por parceiros atualizam o cache sem ampliar o acesso.
   O cadastro real de parceiros continua bloqueado.
+- **Clientes inativos, histórico preservado.** Inativar substitui a exclusão permanente;
+  pagamentos, pedidos e campanhas continuam disponíveis. A equipe pode reativar o cliente,
+  com registro de quem alterou a situação e quando. “Encerrado” passa a aparecer como “Inativo”.
+- Clientes inativos não recebem novos pedidos nem publicações agendadas. Antes de inativar,
+  resolva os agendamentos e aguarde publicações em andamento; anúncios na Meta não são pausados.
+- Parceiros mantêm acesso ao histórico dos clientes atribuídos, sem acesso ao financeiro.
+  Somente a equipe altera a situação do cliente; o Postgres também impede essa alteração
+  por parceiros e a criação de pedidos para clientes inativos.
 
 ## [1.23.2] - 2026-12-14
 

@@ -161,9 +161,8 @@ def test_markup_in_the_teams_data_is_shown_as_text(signed_in, live):
     for field in ("name", "contact", "ad_account", "ads_page", "notes"):
         expect(page.locator(f'[data-f="{field}"]')).to_have_value(MARKUP)
     expect(page.locator(".clientbox [data-copy]").first).to_have_attribute("data-copy", MARKUP)
-    page.get_by_role("button", name="Excluir cliente").click()  # a modal, outside #app
-    expect(page.locator("#modal h2")).to_have_text(f"Excluir {MARKUP}?")
-    expect(page.locator("#modal input[name=confirm]")).to_have_attribute("placeholder", MARKUP)
+    page.get_by_role("button", name="Inativar cliente").click()  # a modal, outside #app
+    expect(page.locator("#modal h2")).to_have_text(f"Inativar {MARKUP}?")
     expect(grown).to_have_count(0)
 
 

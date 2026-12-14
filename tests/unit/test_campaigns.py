@@ -301,10 +301,11 @@ def test_campaign_rows_sums_and_order(store, linked):
     assert one["days"][0]["actions"] == {"link_click": 2, "lead": 1}
     assert len(store.campaign(zebra["id"])["days"]) == 4
     assert one["days"][0]["results"] == 2 and one["days"][0]["result_indicator"] == "link_click"
-    # a client that is gone takes its campaigns along
-    store.delete_client(bakery["id"])
+    # Inactivation keeps campaign history and numbers.
+    store.save_client({"state": "Encerrado"}, bakery["id"])
     assert [c["name"] for c in store.campaign_rows("2026-10-01", "2026-10-31")] == [
-        "Clínica Bem Estar"
+        "Clínica Bem Estar",
+        "Padaria",
     ]
 
 

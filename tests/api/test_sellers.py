@@ -157,6 +157,28 @@ def test_route_inventory_is_complete(store, auth, drive, meta, ig):
     assert set(handler.route_inventory) == set(INVENTORY)
 
 
+def test_staff_controls_lifecycle_sellers_keep_only_assigned_history(sellers):
+    base, _, staff, cookies, clients, _ = sellers
+    url = f"{base}/api/clients/{clients[0]['id']}"
+    assert call(url, {"state": "Encerrado"}, cookies[0], "PATCH")[0] == 403
+    status, inactive, _ = call(url, {"state": "Encerrado"}, staff, "PATCH")
+    assert status == 200 and inactive["billing"] is None
+    status, own, _ = call(url, cookie=cookies[0])
+    assert status == 200 and own["requests"] and own["state_history"]
+    assert own["payments"] == [] and own["billing"] is None
+    assert call(url, cookie=cookies[1])[0] == 404
+    assert call(url, {"state": "Ativo"}, cookies[0], "PATCH")[0] == 403
+    assert (
+        call(f"{base}/api/requests", {"client": clients[0]["id"], "what": "New"}, cookies[0])[0]
+        == 400
+    )
+    assert call(url, {"state": "Ativo"}, staff, "PATCH")[0] == 200
+    assert (
+        call(f"{base}/api/requests", {"client": clients[0]["id"], "what": "New"}, cookies[0])[0]
+        == 200
+    )
+
+
 def test_sellers_cannot_use_staff_or_deferred_routes(sellers):
     base, _, _, cookies, _, _ = sellers
     for cookie in cookies:

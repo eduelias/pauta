@@ -117,10 +117,11 @@ def test_expired_and_revoked_links_are_not_live(store, campaign):
         store.revoke_report_link(campaign, "nobody-made-this-one-at-all-0123456789")
 
 
-def test_deleting_the_client_takes_the_links(store, campaign):
+def test_inactivating_the_client_keeps_the_links(store, campaign):
     link = store.create_report_link(campaign, "2026-10-10", "2026-10-12", ["results"], by=None)
-    store.delete_client(store.campaign(campaign)["client"])
-    assert store.report_link(link["token"]) is None
+    before = store.report_link(link["token"])
+    store.save_client({"state": "Encerrado"}, store.campaign(campaign)["client"])
+    assert store.report_link(link["token"]) == before
 
 
 # ---- report.py: the metrics a link may carry, and what the public data keeps ----------

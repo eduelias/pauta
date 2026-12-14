@@ -3,6 +3,8 @@
 // Shares app.js's globals; index.html loads it after app.js.
 
 // ---------- clients -------------------------------------------------------------------------
+const CLIENT_STATE_LABEL = { Ativo: "Ativo", Pausado: "Pausado", Encerrado: "Inativo" };
+const clientStateLabel = (state) => CLIENT_STATE_LABEL[state] || state;
 
 // What the clients can be ordered by, in the order of the list's columns: the label, the
 // direction it starts in (the one people want first: A to Z, the most requests in the open,
@@ -10,7 +12,7 @@
 const CLIENT_SORTS = {
   name: ["Nome", 1, (c) => c.name, ["A → Z", "Z → A"]],
   segment: ["Segmento", 1, (c) => c.segment || "", ["A → Z", "Z → A"]],
-  state: ["Situação", 1, (c) => BOOT.options.state.indexOf(c.state), ["Ativos primeiro", "Encerrados primeiro"]],
+  state: ["Situação", 1, (c) => BOOT.options.state.indexOf(c.state), ["Ativos primeiro", "Inativos primeiro"]],
   open: ["Em aberto", -1, (c) => c.open_requests, ["Menos primeiro", "Mais primeiro"]],
   total: ["Pedidos", -1, (c) => c.total_requests, ["Menos primeiro", "Mais primeiro"]],
   last: ["Último pedido", -1, (c) => c.last_request || "", ["Mais antigo primeiro", "Mais recente primeiro"]],
@@ -47,7 +49,7 @@ const NOWA = () => `<span class="nowa" title="Sem WhatsApp cadastrado: o relató
 function clientCards(list) {
   return `<div class="cgrid">${list.map((c) => `<a class="ccard ${c.state === "Encerrado" ? "closed" : ""}" href="#/cliente/${c.id}">
       <div class="top">${avatar(c.name, "md")}<div style="min-width:0"><b>${esc(c.name)}</b><span>${esc(c.segment || "Sem segmento")}${c.instagram ? ` · ${esc(c.instagram)}` : ""}</span></div></div>
-      <div class="foot"><span class="state ${esc(c.state)}">${esc(c.state)}</span>${c.whatsapp ? "" : NOWA()}
+      <div class="foot"><span class="state ${esc(c.state)}">${esc(clientStateLabel(c.state))}</span>${c.whatsapp ? "" : NOWA()}
         ${c.open_requests ? `<span class="open">${c.open_requests} em aberto</span>` : `<span>${c.total_requests} pedido${c.total_requests === 1 ? "" : "s"}</span>`}
         ${c.last_request ? `<span style="margin-left:auto">${esc(ago(c.last_request))}</span>` : ""}</div></a>`).join("")}</div>`;
 }
@@ -62,7 +64,7 @@ function clientTable(list, pref) {
   const cell = {
     name: (c) => `<div class="who"><a class="cl" href="#/cliente/${c.id}">${avatar(c.name)}<b>${esc(c.name)}</b></a>${c.whatsapp ? "" : NOWA()}</div>`,
     segment: (c) => esc(c.segment) || none,
-    state: (c) => `<span class="state ${esc(c.state)}">${esc(c.state)}</span>`,
+    state: (c) => `<span class="state ${esc(c.state)}">${esc(clientStateLabel(c.state))}</span>`,
     open: (c) => c.open_requests ? `<b>${c.open_requests}</b><span class="unit"> em aberto</span>` : '<span class="faint">0</span>',
     total: (c) => c.total_requests || '<span class="faint">0</span>',
     last: (c) => c.last_request ? esc(ago(c.last_request)) : none,
@@ -88,7 +90,7 @@ async function viewClients(query) {
     <div class="head"><div><h1>Clientes</h1><p>${clients.filter((c) => c.state === "Ativo").length} ativos de ${clients.length}.</p></div>
       <div class="actions"><a class="btn primary" href="#/cliente/novo">${icon("plus")}Novo cliente</a></div></div>
     <div class="toolbar"><div class="search">${icon("search")}<input class="input" id="q" placeholder="Buscar cliente…" value="${esc(q)}"></div>
-      <div class="seg" id="states">${["", ...states].map((s) => `<button type="button" data-v="${esc(s)}" class="${s === st ? "on" : ""}">${esc(s || "Todos")} <span class="n">${count(s)}</span></button>`).join("")}</div>
+      <div class="seg" id="states">${["", ...states].map((s) => `<button type="button" data-v="${esc(s)}" class="${s === st ? "on" : ""}">${esc(s === "Encerrado" ? "Inativos" : s || "Todos")} <span class="n">${count(s)}</span></button>`).join("")}</div>
       <div class="ctools"><label class="pick">Ordenar por<select class="input" id="sort">${Object.entries(CLIENT_SORTS).map(([k, [label]]) => `<option value="${k}">${label}</option>`).join("")}</select></label>
         <button type="button" class="btn" id="dir" title="Inverter a ordem"></button>
         <div class="seg views" id="view" role="group" aria-label="Como mostrar os clientes">${[["cards", "grid", "Cartões"], ["list", "list", "Lista"]].map(([v, i, t]) => `<button type="button" data-v="${v}" aria-label="${t}" title="${t}">${icon(i)}</button>`).join("")}</div></div></div>
@@ -100,7 +102,7 @@ async function viewClients(query) {
     $("#dir").textContent = CLIENT_SORTS[pref.sort][3][pref.dir > 0 ? 0 : 1];
     $$("#view button").forEach((b) => { b.classList.toggle("on", b.dataset.v === pref.view); b.setAttribute("aria-pressed", b.dataset.v === pref.view); });
     $("#grid").innerHTML = list.length ? (pref.view === "list" ? clientTable(list, pref) : clientCards(list))
-      : `<div class="panel empty"><span class="big">🏢</span>${clients.length ? (st && !n ? `Nenhum cliente ${esc(st.toLowerCase())}.` : "Nenhum cliente encontrado.") : "Nenhum cliente ainda. Comece cadastrando o primeiro."}</div>`;
+      : `<div class="panel empty"><span class="big">🏢</span>${clients.length ? (st && !n ? `Nenhum cliente ${esc(clientStateLabel(st).toLowerCase())}.` : "Nenhum cliente encontrado.") : "Nenhum cliente ainda. Comece cadastrando o primeiro."}</div>`;
   };
   const choose = (change, what) => {
     change();
@@ -146,7 +148,7 @@ function clientForm(c = {}) {
     <div class="field"><label>ID da conta de anúncios</label><input class="input" name="ad_account" data-f="ad_account" value="${esc(c.ad_account || "")}" placeholder="1234567890"><span class="hint">Referência informada; não vincula a conta da Meta.</span></div>
     <div class="field wide"><label>Link da página de anúncios</label><input class="input" name="ads_page" data-f="ads_page" value="${esc(c.ads_page || "")}" placeholder="https://www.facebook.com/ads/library/…"></div>
     <div class="field"><label>Acesso à conta</label>${seg("access", o.access, c.access || "Pendente")}</div>
-    <div class="field"><label>Situação</label>${seg("state", o.state, c.state || "Ativo")}</div>
+    <div class="field"><label>Situação</label>${ME.is_seller ? esc(clientStateLabel(c.state || "Ativo")) : seg("state", o.state, c.state || "Ativo", CLIENT_STATE_LABEL)}</div>
     <div class="field wide"><label>Pasta de criativos (Drive)</label><input class="input" name="drive_url" data-f="drive_url" value="${esc(c.drive_url || "")}" placeholder="https://drive.google.com/…"></div>
     <div class="field wide"><label>Observações</label><textarea class="input" name="notes" data-f="notes">${esc(c.notes || "")}</textarea></div>
   </div>`;
@@ -178,15 +180,16 @@ async function viewNewClient() {
   });
 }
 
-async function viewClient(_q, id) {
+async function viewClient(_q, id, previousRoot = null) {
   let c = await api("GET", `/api/clients/${id}`);
+  if (previousRoot && !previousRoot.isConnected) return;
   const open = c.requests.filter(isOpen).sort(sortOpen);
   const past = c.requests.filter((r) => !isOpen(r));
   app.innerHTML = `<div>
     <div class="crumb"><a href="#/clientes">Clientes</a><span>/</span><span>${esc(c.name)}</span></div>
-    <div class="client-hero">${avatar(c.name, "lg")}<div style="flex:1;min-width:200px"><h1 id="cname">${esc(c.name)} <span class="state ${esc(c.state)}">${esc(c.state)}</span></h1>
+    <div class="client-hero">${avatar(c.name, "lg")}<div style="flex:1;min-width:200px"><h1 id="cname">${esc(c.name)} <span class="state ${esc(c.state)}">${esc(clientStateLabel(c.state))}</span></h1>
       <p class="muted" style="margin:4px 0 0">${esc(c.segment || "Sem segmento")}${c.since ? ` · cliente desde ${esc(fmtDate(c.since, { month: "long", year: "numeric" }))}` : ""}</p></div>
-      <a class="btn primary" href="#/novo/${c.id}">${icon("plus")}Novo pedido</a></div>
+      ${c.state !== "Encerrado" ? `<a class="btn primary" href="#/novo/${c.id}">${icon("plus")}Novo pedido</a>` : ""}</div>
     <div class="req">
       <div>
         <section class="panel"><div class="panel-head"><h2>Em aberto</h2><span class="muted small">${open.length}</span></div>
@@ -201,7 +204,8 @@ async function viewClient(_q, id) {
         <div id="clientmeta"></div>
         ${ME.is_seller ? "" : '<section class="panel mt" id="clientsellers"></section><section class="panel mt" id="clientlinks"></section>'}
         <div id="paybox">${payBox(c)}</div>
-        ${ME.is_admin ? `<div class="mt"><button class="btn ghost danger" id="del">${icon("trash")}Excluir cliente</button></div>` : ""}</aside>
+        ${ME.is_seller ? "" : `<div class="mt"><button class="btn ghost" id="lifecycle">${c.state === "Encerrado" ? "Reativar" : "Inativar"} cliente</button></div>`}
+        <div id="statehistory" class="muted small mt">${(c.state_history || []).map((e) => `<p>${esc(clientStateLabel(e.state))} · ${esc(fmtDate(e.at))} · ${esc(e.account_name || "Sistema")}</p>`).join("")}</div></aside>
     </div></div>`;
   const root = app.firstElementChild;  // off the page once the person leaves this client
   const drawPay = () => { if (!root.isConnected) return; $("#paybox").innerHTML = payBox(c); bindPayBox(c, (fresh) => { c = { ...c, ...fresh }; drawPay(); }); };
@@ -211,7 +215,8 @@ async function viewClient(_q, id) {
       c = { ...c, ...(await api("PATCH", `/api/clients/${c.id}`, patch)) };
       track("client_saved", { new: false });
       if (!root.isConnected) return true;
-      $("#cname").innerHTML = `${esc(c.name)} <span class="state ${esc(c.state)}">${esc(c.state)}</span>`;
+      if (Object.hasOwn(patch, "state")) { await viewClient(_q, id, root); toast("Salvo"); return true; }
+      $("#cname").innerHTML = `${esc(c.name)} <span class="state ${esc(c.state)}">${esc(clientStateLabel(c.state))}</span>`;
       $(".clientbox").innerHTML = `<div class="panel-head"><h3>Atalhos</h3></div>${clientRows(c)}`;
       bindCopy($(".clientbox"));
       drawPay();
@@ -231,7 +236,7 @@ async function viewClient(_q, id) {
     await save({ [s.dataset.seg]: b.dataset.v });
     segOn(s, c[s.dataset.seg]);  // what the server has now, saved or not
   }));
-  $("#del")?.addEventListener("click", () => deleteClient(c));
+  $("#lifecycle")?.addEventListener("click", () => changeClientState(c, () => viewClient(_q, id, root)));
   bindCopy(app);
   loadClientMeta(c);
   if (!ME.is_seller) loadClientAccess(c).catch((e) => toast(e.message, true));
@@ -320,35 +325,28 @@ async function clientSummary(c, st) {
   bindPeriod(st, () => clientSummary(c, st));
 }
 
-// Deleting a client with requests takes them (and their history) along, so the name has to
-// be typed to confirm; to keep the history, mark the client Encerrado instead.
-function deleteClient(c) {
-  const n = c.requests.length;
+function changeClientState(c, refresh) {
+  const inactive = c.state === "Encerrado";
+  const verb = inactive ? "Reativar" : "Inativar";
   const m = $("#modal");
-  m.innerHTML = `<form class="panel" id="delc"><h2>Excluir ${esc(c.name)}?</h2>
-    <p>${n ? `Isso apaga o cliente <b>e ${n === 1 ? "o pedido" : `os ${n} pedidos`}</b> dele, com todo o histórico e os comentários.` : "Isso apaga o cadastro do cliente."} Não dá para desfazer.</p>
-    ${n ? `<p class="muted small">Para guardar o histórico, marque o cliente como <b>Encerrado</b> em vez de excluir.</p>
-    <div class="field mt"><label>Digite o nome do cliente para confirmar</label><input class="input" name="confirm" autocomplete="off" placeholder="${esc(c.name)}"></div>` : ""}
-    <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Cancelar</button><button class="btn danger-solid" ${n ? "disabled" : ""}>${icon("trash")}Excluir</button></div></form>`;
+  m.innerHTML = `<form class="panel" id="clientstate"><h2>${verb} ${esc(c.name)}?</h2>
+    <p>${inactive ? "O cliente volta a receber novos pedidos e pode iniciar um novo ciclo de cobrança." : "Os pagamentos e todo o histórico ficam guardados. A cobrança atual é encerrada e novos trabalhos ficam bloqueados. Resolva antes as publicações agendadas. Anúncios na Meta continuam como estão."}</p>
+    <div class="actions"><button type="button" class="btn ghost" data-a="cancel">Cancelar</button><button class="btn primary">${verb}</button></div></form>`;
   m.hidden = false;
-  const f = $("#delc");
+  const f = $("#clientstate");
   const go = $("button:not([data-a])", f);
   const close = () => { m.hidden = true; m.innerHTML = ""; };
-  const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, " ");
-  if (n) {
-    f.confirm.focus();
-    f.confirm.addEventListener("input", () => { go.disabled = norm(f.confirm.value) !== norm(c.name); });
-  } else go.focus();
+  go.focus();
   m.onclick = (e) => { if (e.target === m || e.target.dataset.a === "cancel") close(); };
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (go.disabled) return;
     go.disabled = true;
     try {
-      await api("DELETE", `/api/clients/${c.id}${n ? "?with_requests=1" : ""}`);
+      await api("PATCH", `/api/clients/${c.id}`, { state: inactive ? "Ativo" : "Encerrado" });
       close();
-      toast(n ? `${c.name} e ${n === 1 ? "1 pedido excluídos" : `${n} pedidos excluídos`}` : `${c.name} excluído`);
-      location.hash = "#/clientes";
+      await refresh();
+      toast(inactive ? "Cliente reativado" : "Cliente inativado; histórico preservado");
     } catch (err) { toast(err.message, true); go.disabled = false; }
   });
 }

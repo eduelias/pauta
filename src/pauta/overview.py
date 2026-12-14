@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from . import obs, scope
-from .db import CAMPAIGN_DEFAULTS, CAMPAIGN_STATES, cents_per, period_results
+from .db import CAMPAIGN_DEFAULTS, CAMPAIGN_STATES, InactiveClient, cents_per, period_results
 from .meta import NOT_CONNECTED, MetaError, local_today
 
 FLAG_DAYS = 7  # the flags' two windows: the last 7 full days and the 7 before
@@ -358,8 +358,13 @@ def open_by_alerts(store, meta) -> int:
     last = flag_windows(today)[0]
     since = (date.fromisoformat(today) - timedelta(days=FLAG_DAYS)).isoformat()
     todo = opening(build(store, meta, *last, today), open_on, store.recent_kinds(since))
+    opened = 0
     for cid, kind, what in todo:
-        store.create_request({"client": cid, "kind": kind, "what": what}, None, alert=True)
-    if todo:
-        obs.event("alert_requests", opened=len(todo))
-    return len(todo)
+        try:
+            store.create_request({"client": cid, "kind": kind, "what": what}, None, alert=True)
+        except InactiveClient:
+            continue  # Inactivation can also race with a sync already in progress.
+        opened += 1
+    if opened:
+        obs.event("alert_requests", opened=opened)
+    return opened

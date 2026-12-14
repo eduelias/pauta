@@ -512,6 +512,19 @@ def test_no_tracked_campaign_no_row(store):
     assert overview_of(store) == []
 
 
+def test_alerts_skip_inactive_clients_and_continue_with_active_ones(store, monkeypatch):
+    inactive = store.save_client({"name": "Antiga", "state": "Encerrado"})
+    active = store.save_client({"name": "Atual"})
+    store.set_campaign_settings({"open_on": {"balance": "Ajustar verba"}})
+    rows = [
+        {"id": c["id"], "flags": [{"key": "balance", "text": "saldo acabou"}]}
+        for c in (inactive, active)
+    ]
+    monkeypatch.setattr(overview, "build", lambda *a: rows)
+    assert overview.open_by_alerts(store, None) == 1
+    assert [r["client"] for r in store.requests()] == [active["id"]]
+
+
 # ---- the team's settings (Configurações → Campanhas) ------------------------------------------
 
 

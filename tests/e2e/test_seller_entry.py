@@ -13,7 +13,7 @@ pytestmark = pytest.mark.e2e
 
 
 def test_seller_joins_files_a_request_and_signs_back_in(live, device, monkeypatch):
-    base, auth, _ = live
+    base, auth, store = live
     pg.member("Team admin", is_admin=1)
     monkeypatch.setattr(auth_module, "SELLERS_ENABLED", True)
     token, _ = auth.create_invite(role="seller")
@@ -33,6 +33,16 @@ def test_seller_joins_files_a_request_and_signs_back_in(live, device, monkeypatc
     page.get_by_role("button", name="Enviar pedido").click()
     expect(page).to_have_url(re.compile(r"#/pedido/\d+$"))
     expect(page.locator("textarea.req-title")).to_have_value("A seller briefing")
+    cid = store.clients()[0]["id"]
+    store.save_client({"state": "Encerrado"}, cid)
+    page.goto(f"{base}/#/cliente/{cid}")
+    expect(page.locator("#cname")).to_contain_text("Inativo")
+    expect(page.locator("#lifecycle")).to_have_count(0)
+    expect(page.locator('[data-seg="state"]')).to_have_count(0)
+    expect(page.locator(".client-hero a")).to_have_count(0)
+    expect(page.locator("#app")).to_contain_text("A seller briefing")
+    store.save_client({"state": "Ativo"}, cid)
+    page.goto(f"{base}/#/pedido/{store.requests()[0]['id']}")
     # Logout invalidates the session; the same passkey signs the seller back in.
     assert page.request.post(f"{base}/api/logout", data={}).status == 200
     page.reload()

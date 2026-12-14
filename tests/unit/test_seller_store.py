@@ -43,6 +43,42 @@ def test_seller_database_reads_only_assignments_and_no_finance(store, sellers):
             db.execute("UPDATE client SET billed=0 WHERE id=?", (own["id"],))
 
 
+def test_seller_keeps_inactive_history_but_cannot_change_lifecycle(store, sellers):
+    a, b, own, other, _ = sellers
+    request = store.create_request({"client": own["id"], "what": "Histórico"}, None)
+    store.save_client({"state": "Encerrado"}, own["id"])
+    store.save_client({"state": "Encerrado"}, other["id"])
+    with acting(a):
+        client = store.client(own["id"])
+        assert client["requests"][0]["id"] == request["id"]
+        assert client["state_history"][0]["state"] == "Encerrado"
+        assert client["billing"] is None and client["payments"] == []
+        assert store.save_client({"notes": "Ainda visível"}, own["id"])["notes"] == "Ainda visível"
+        for state in ("Ativo", "Pausado", "Encerrado"):
+            with pytest.raises(Denied):
+                store.save_client({"state": state}, own["id"], a.account)
+        with pytest.raises(Denied), store.db() as db:
+            db.execute("UPDATE client SET state='Ativo' WHERE id=?", (own["id"],))
+        with pytest.raises(Denied):
+            store.save_client({"name": "Forged inactive", "state": "Encerrado"}, by=a.account)
+        with pytest.raises(Invalid, match="inativo"):
+            store.create_request({"client": own["id"], "what": "Novo"}, a.account)
+        with store.db() as db:
+            assert [r[0] for r in db.execute("SELECT client FROM client_state_event")] == [
+                own["id"]
+            ]
+        with pytest.raises(Denied), store.db() as db:
+            db.execute(
+                "INSERT INTO request(client,what,created_by) VALUES (?,?,?)",
+                (own["id"], "Bypass", a.account),
+            )
+    store.save_client({"state": "Ativo"}, own["id"])
+    with acting(a):
+        assert store.create_request({"client": own["id"], "what": "Retomada"}, a.account)
+    with acting(b), pytest.raises(NotFound):
+        store.client(own["id"])
+
+
 def test_seller_without_assignments_or_account_sees_nothing(store, sellers):
     a, *_ = sellers
     with store.db() as db:
@@ -242,7 +278,7 @@ def test_seller_table_inventory_is_explicit_and_ungranted_tables_fail_closed(sto
     readable = {
         "client", "request", "event", "file", "campaign", "meta_account", "insight", "review",
         "report_link", "post", "ig_account", "ig_connection", "option", "setting", "meta",
-        "push_sub",
+        "push_sub", "client_state_event",
     }  # fmt: skip
     denied = {
         "billing", "payment", "meta_connection", "meta_log", "assignment", "usage",

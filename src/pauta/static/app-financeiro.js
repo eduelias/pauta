@@ -68,7 +68,7 @@ async function viewFinance() {
         : `<p class="muted small mt">Nenhum pagamento em ${esc(monthName(f.month, true))}.</p>`}
     </section>`;
   } else if (!f.clients.length) {
-    body = `<div class="panel empty"><span class="big">💸</span>Nenhum cliente ativo cobrado. Os clientes <b>Ativos</b> aparecem aqui; pausados e encerrados não.</div>`;
+    body = `<div class="panel empty"><span class="big">💸</span>Nenhum cliente ativo cobrado. Os clientes <b>Ativos</b> aparecem aqui; pausados e inativos não.</div>`;
   } else {
     const shown = on ? FIN_ORDER.filter((st) => FIN_FILTER[on].includes(st)) : FIN_ORDER;
     body = shown.map(group).join("") || `<div class="panel empty"><span class="big">✨</span>Nenhum cliente aqui. ${clear}</div>`;
@@ -148,7 +148,7 @@ function payBox(c) {
   } else if (!c.billed) {
     standing = `<p class="muted small">Este cliente não é cobrado.</p>`;
   } else {
-    standing = `<p class="muted small">Sem cobrança enquanto ${esc(c.state.toLowerCase())}. Ao voltar a Ativo, a contagem recomeça no próximo pagamento.</p>`;
+    standing = `<p class="muted small">Sem cobrança enquanto ${esc(clientStateLabel(c.state).toLowerCase())}. Ao voltar a Ativo, a contagem recomeça no próximo pagamento.</p>`;
   }
   const billedToggle = c.state === "Ativo" ? `<label class="toggle small mt"><input type="checkbox" id="paybilled" ${c.billed ? "checked" : ""}>Cobrado</label>` : "";
   const list = (c.payments || []).length ? `<div class="paylist">${c.payments.map((p) => `<div class="pay ${p.voided_at ? "void" : ""}" title="${p.voided_at ? `Anulado por ${esc(p.voided_by_name || "")}` : `Registrado por ${esc(p.recorded_by_name || "")}`}">

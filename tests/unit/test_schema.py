@@ -2,6 +2,7 @@
 (docs/designs/2026-11-22_tenants-and-sellers.md, "The layout" and stage 1)."""
 
 import psycopg
+import pytest
 
 import pg
 from pauta import schema
@@ -43,17 +44,28 @@ def test_the_migration_number_never_goes_down(database):
             )
 
 
-def test_seller_migration_preserves_existing_clients_and_history(empty_database, monkeypatch):
+@pytest.mark.parametrize("layout", ["foundation", "production", "seller"])
+def test_seller_migration_preserves_existing_clients_and_history(
+    empty_database, monkeypatch, layout
+):
     with empty_database.system() as c:
         with monkeypatch.context() as old:
             old.setattr(schema, "CONTROL", schema.CONTROL[:1])
-            old.setattr(schema, "TENANT", schema.TENANT[:1])
+            steps = [schema.TENANT_1]
+            if layout == "production":
+                steps.append(schema.TENANT_CLIENT_STATE)
+            elif layout == "seller":
+                steps.append(schema.TENANT_ASSIGNMENTS)
+            old.setattr(schema, "TENANT", steps)
             old.setattr(schema, "_grant_seller", lambda *_: None)
+            old.setattr(schema, "_grant_staff", lambda *_: None)
             schema.migrate(c, app="pauta_app")
             schema.add_tenant(c, 1, app="pauta_app")
             c.execute("INSERT INTO t1.client(id,name) VALUES (9,'Existing client')")
             c.execute("INSERT INTO t1.request(id,client,what) VALUES (12,9,'Existing request')")
             c.execute("INSERT INTO t1.event(request,kind,text) VALUES (12,'comment','History')")
+            if layout == "production":
+                c.execute("INSERT INTO t1.client_state_event(client,state) VALUES (9,'Encerrado')")
     with empty_database.system() as c:
         schema.migrate(c, app="pauta_app")
         assert c.execute("SELECT id,name,billed FROM t1.client").fetchall() == [
@@ -61,6 +73,9 @@ def test_seller_migration_preserves_existing_clients_and_history(empty_database,
         ]
         assert c.execute("SELECT text FROM t1.event").fetchall() == [("History",)]
         assert c.execute("SELECT count(*) FROM t1.assignment").fetchone() == (0,)
+        assert c.execute("SELECT count(*) FROM t1.client_state_event").fetchone() == (
+            1 if layout == "production" else 0,
+        )
         before = catalog(c)
         schema.migrate(c, app="pauta_app")
         assert catalog(c) == before
