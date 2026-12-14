@@ -1122,7 +1122,8 @@ class Store:
         marks = ",".join("?" for _ in states)
         with self.db() as db:
             rows = db.execute(
-                "SELECT k.id, k.client, c.name AS client_name, k.account_id, k.meta_id, k.name, "
+                "SELECT k.id, k.client, c.name AS client_name, c.state AS client_state, "
+                "k.account_id, k.meta_id, k.name, "
                 "k.objective, k.state, k.effective_status, k.started, k.ended, k.request, "
                 "k.every_days, k.note, k.last_seen, k.daily_budget_cents, "
                 "k.lifetime_budget_cents, a.currency FROM campaign k "
@@ -1169,7 +1170,9 @@ class Store:
             d.update(period_results(t.get("results"), d["spend_cents"]))
             cname = d.pop("client_name")
             if not out or out[-1]["id"] != d["client"]:
-                out.append({"id": d["client"], "name": cname, "campaigns": []})
+                out.append(
+                    {"id": d["client"], "name": cname, "state": d["client_state"], "campaigns": []}
+                )
             out[-1]["campaigns"].append(d)
         return out
 
@@ -1194,7 +1197,8 @@ class Store:
                 "SELECT k.client, c.name, c.segment, c.contact, c.whatsapp, k.meta_id, k.state, "
                 "k.started, a.currency FROM campaign k JOIN client c ON c.id=k.client "
                 "LEFT JOIN meta_account a ON a.account_id=k.account_id "
-                f"WHERE k.state IN ({marks}) ORDER BY c.name COLLATE NOCASE, c.id, k.id",
+                f"WHERE k.state IN ({marks}) AND c.state<>'Encerrado' "
+                "ORDER BY c.name COLLATE NOCASE, c.id, k.id",
                 TRACKED_STATES,
             ).fetchall()
             daily = db.execute(
@@ -1306,7 +1310,8 @@ class Store:
         the client's name, contact and WhatsApp (the report's "Compartilhar com o cliente")."""
         with self.db() as db:
             row = db.execute(
-                "SELECT k.*, c.name AS client_name, c.contact AS client_contact, "
+                "SELECT k.*, c.name AS client_name, c.state AS client_state, "
+                "c.contact AS client_contact, "
                 "c.whatsapp AS client_whatsapp, a.currency FROM campaign k "
                 "LEFT JOIN client c ON c.id=k.client "
                 "LEFT JOIN meta_account a ON a.account_id=k.account_id WHERE k.id=?",
