@@ -261,3 +261,20 @@ def test_mobile_menu_search_clear_theme_and_titles(signed_in, live):
     assert page.evaluate("document.documentElement.dataset.theme") == "dark"
     page.click("#themepick button[data-theme='']")
     assert page.evaluate("document.documentElement.dataset.theme || ''") == ""
+
+
+def test_board_breadcrumb_and_quick_action(signed_in, live):
+    """Opening a request from Quadro gives a direct Quadro breadcrumb back, and desktop
+    board cards offer a 1-click Concluir action without leaving the board."""
+    base, open_device = signed_in
+    page = open_device().page
+    page.goto(f"{base}/#/quadro")
+    page.locator(".col[data-status='todo'] .rcard").first.click()
+    expect(page.locator(".crumb a")).to_have_text("Quadro")
+    page.locator(".crumb a").click()
+    expect(page.locator(".board")).to_be_visible()
+
+    card = page.locator(".col[data-status='todo'] .rcard").first
+    card.hover()
+    card.locator(".qact").click()
+    expect(page.locator(".col[data-status='done'] .rcard")).to_have_count(1)

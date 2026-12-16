@@ -173,6 +173,7 @@ async function viewNewClient() {
   app.innerHTML = `<div style="max-width:860px">
     <div class="head"><div><h1>Novo cliente</h1><p>Os dados fixos, preenchidos uma vez.</p></div></div>
     <form class="panel" id="f" autocomplete="off">${clientForm()}
+      <p class="warnbox mt" id="ferr" role="alert" hidden></p>
       <div class="spread mt-lg"><a class="btn ghost" href="#/clientes">Cancelar</a><button class="btn primary big">${icon("check")}Salvar cliente</button></div></form></div>`;
   const f = $("#f");
   const segs = { access: "Pendente", state: "Ativo" };
@@ -184,14 +185,15 @@ async function viewNewClient() {
   }));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const btn = $("button.primary", f);
+    const btn = $("button.primary", f), ferr = $("#ferr", f);
     btn.disabled = true;
+    ferr.hidden = true;
     try {
       const c = await api("POST", "/api/clients", { ...Object.fromEntries(new FormData(f)), ...segs });
       track("client_saved", { new: true });
       toast("Cliente salvo");
       location.hash = `#/cliente/${c.id}`;
-    } catch (err) { toast(err.message, true); btn.disabled = false; }
+    } catch (err) { ferr.textContent = err.message; ferr.hidden = false; toast(err.message, true); btn.disabled = false; }
   });
 }
 

@@ -92,6 +92,23 @@ async function viewBoard() {
     const b = e.target.closest("[data-col]");
     if (b) $(`.col[data-status="${b.dataset.col}"]`)?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   });
+  $$(".qact").forEach((b) => b.addEventListener("click", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const id = Number(b.dataset.qact), to = b.dataset.to;
+    const r = REQS.find((x) => x.id === id);
+    if (!r || r.status === to) return;
+    b.disabled = true;
+    const sy = window.scrollY;
+    try {
+      await api("PATCH", `/api/requests/${id}`, { status: to });
+      track("request_status", { from: r.status, to, via: "board" });
+      toast(`#${id} → ${STATUS()[to]}`);
+      await viewBoard();
+      window.scrollTo(0, sy);
+      if (to === "done") offerCampaignLink(r);
+    } catch (err) { toast(err.message, true); b.disabled = false; }
+  }));
   $("#showc").addEventListener("change", (e) => {
     showCancelled = e.target.checked;
     viewBoard().catch((err) => { showCancelled = e.target.checked = !showCancelled; toast(err.message, true); });
@@ -274,7 +291,7 @@ function filesPanel(r) {
     <div id="sharebox"></div>
     <div id="uploads"></div>
     <div class="files" id="filelist">${fileList(r)}</div>
-    <p class="muted small mt">Ou arraste para cá. Até ${F.max_mb} MB por arquivo; ficam no OneDrive do time.</p>
+    <p class="muted small mt">Ou arraste ou cole (⌘V) aqui. Até ${F.max_mb} MB por arquivo; ficam no OneDrive do time.</p>
   </div>`;
 }
 
@@ -376,6 +393,14 @@ function bindFiles(get, set) {
   panel.addEventListener("dragover", (e) => { e.preventDefault(); panel.classList.add("drop"); });
   panel.addEventListener("dragleave", () => panel.classList.remove("drop"));
   panel.addEventListener("drop", (e) => { e.preventDefault(); panel.classList.remove("drop"); upload([...e.dataTransfer.files]); });
+  const onPaste = (e) => {
+    if (!panel.isConnected) { document.removeEventListener("paste", onPaste); return; }
+    const files = [...(e.clipboardData?.files || [])];
+    if (!files.length) return;
+    e.preventDefault();
+    upload(files);
+  };
+  document.addEventListener("paste", onPaste);
   $("#share").addEventListener("click", async () => {
     try {
       const { url } = await api("POST", `/api/requests/${get().id}/share`);
@@ -396,8 +421,9 @@ async function viewRequest(_q, id) {
   let r = await api("GET", `/api/requests/${id}`);
   const o = BOOT.options;
   const c = r.client_info;
+  const back = PREV_NAV || { hash: "#/pedidos", label: "Pedidos" };
   app.innerHTML = `<div>
-    <div class="crumb"><a href="#/pedidos">Pedidos</a><span>/</span><span>#${r.id}</span></div>
+    <div class="crumb"><a href="${esc(back.hash)}">${esc(back.label)}</a><span>/</span><span>#${r.id}</span></div>
     <div class="req">
       <div>
         <div class="row-gap"><a class="cl" href="#/cliente/${c.id}">${avatar(c.name, "md")}<span style="font-size:16px">${esc(c.name)}</span></a>${r.kind ? `<span class="tag accent">${esc(r.kind)}</span>` : ""}</div>
@@ -435,7 +461,8 @@ async function viewRequest(_q, id) {
         ${filesPanel(r)}
         <div class="panel">
           <div class="section-title">${icon("msg")} Conversa e histórico</div>
-          <div class="compose"><textarea class="input" id="comment" placeholder="Escreva uma mensagem para o time…" rows="1"></textarea><button class="btn primary icon-only" id="send" aria-label="Enviar">${icon("send")}</button></div>
+          <div class="compose"><textarea class="input" id="comment" placeholder="Escreva uma mensagem para o time…" rows="1"></textarea><button class="btn primary icon-only" id="send" aria-label="Enviar" title="Enviar (⌘ Enter)">${icon("send")}</button></div>
+          <div class="compose-hint muted small">⌘ Enter para enviar</div>
           <div class="timeline mt" id="tl">${timeline(r)}</div>
         </div>
       </div>
@@ -600,6 +627,7 @@ async function viewNew(_q, clientId) {
           <div class="seg" id="quickdue" style="margin-top:4px">${[["Hoje", 0], ["Amanhã", 1], ["+3 dias", 3], ["+1 semana", 7]].map(([l, n]) => `<button type="button" class="chip" data-d="${addDays(t, n)}">${l}</button>`).join("")}</div></div>
         <div class="field"><label>Prioridade</label>${seg("priority", o.priority, "Média")}</div>
       </div>
+      <p class="warnbox mt" id="ferr" role="alert" hidden></p>
       <div class="spread mt-lg"><a class="btn ghost" href="#/">Cancelar</a><button class="btn primary big" type="submit">${icon("send")}Enviar pedido</button></div>
     </form></div>`;
   const f = $("#f");
@@ -626,15 +654,16 @@ async function viewNew(_q, clientId) {
   });
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const btn = $("button[type=submit]", f);
+    const btn = $("button[type=submit]", f), ferr = $("#ferr", f);
     btn.disabled = true;
+    ferr.hidden = true;
     const data = Object.fromEntries(new FormData(f));
     try {
       const r = await api("POST", "/api/requests", { ...data, ...segs });
       track("request_created", { kind: segs.kind, has_deadline: Boolean(data.due) });
       toast(`Pedido #${r.id} enviado`);
       location.hash = `#/pedido/${r.id}`;
-    } catch (err) { toast(err.message, true); btn.disabled = false; }
+    } catch (err) { ferr.textContent = err.message; ferr.hidden = false; toast(err.message, true); btn.disabled = false; }
   });
 }
 

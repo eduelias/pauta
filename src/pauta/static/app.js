@@ -382,6 +382,8 @@ const spinner = () => `<div class="loading"><div class="spinner"></div></div>`;
 // ---------- request card (board, dashboard, client page) --------------------------------
 
 function rcard(r, { client = true, drag = false } = {}) {
+  const quick = drag && r.status === "waiting" ? `<button type="button" class="qact" data-qact="${r.id}" data-to="todo" title="Voltar para A fazer">Retomar</button>`
+    : drag && (r.status === "todo" || r.status === "doing") ? `<button type="button" class="qact" data-qact="${r.id}" data-to="done" title="Marcar como Concluído">Concluir</button>` : "";
   return `<a class="rcard" href="#/pedido/${r.id}" data-id="${r.id}" ${drag ? 'draggable="true"' : ""}>
     <div class="top">${client ? `${avatar(r.client_name)}<span class="cname">${esc(r.client_name)}</span>` : `<span class="tag">${esc(r.kind || "Pedido")}</span>`}<span class="num">#${r.id}</span></div>
     ${client && r.kind ? `<div class="row-gap" style="margin-bottom:6px"><span class="tag">${esc(r.kind)}</span></div>` : ""}
@@ -389,7 +391,7 @@ function rcard(r, { client = true, drag = false } = {}) {
     ${r.status === "waiting" && r.missing ? `<div class="missing">${esc(r.missing)}</div>` : ""}
     <div class="meta">${dueBadge(r)}${prio(r.priority)}${r.budget != null ? `<span title="Verba">${esc(money(r.budget))}</span>` : ""}
       ${r.comments ? `<span title="${r.comments} ${r.comments === 1 ? "comentário" : "comentários"}">${icon("msg")} ${r.comments}</span>` : ""}
-      ${!client ? statusBadge(r) : ""}</div>
+      ${!client ? statusBadge(r) : ""}${quick}</div>
   </a>`;
 }
 

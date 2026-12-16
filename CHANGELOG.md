@@ -17,8 +17,12 @@ come along, so their headings below have no links.
   de limpar busca e contagem filtrada em Pedidos e Clientes (com busca mantida no endereço
   em Clientes), indicador de salvamento no detalhe do pedido, seletor de métricas retrátil
   e gráficos diários interativos em Campanhas, barra de compartilhamento em duas linhas no
-  relatório, seletor de tema (Sistema, Claro, Escuro) em Perfil, título da aba por tela e
+  relatório,   seletor de tema (Sistema, Claro, Escuro) em Perfil, título da aba por tela e
   melhor contraste em textos secundários.
+- **Atalhos de fluxo do dia a dia.** Migalha de volta contextual no pedido (volta direto
+  ao Quadro, Painel ou Cliente de onde veio), ação rápida de 1 clique nos cartões do Quadro
+  no computador (Concluir / Retomar), envio de anexos colando com ⌘V no pedido, dica de
+  atalho nos comentários e aviso de erro fixo nos formulários de criação.
 
 ## [1.25.1] - 2026-12-14
 

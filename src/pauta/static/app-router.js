@@ -44,12 +44,16 @@ const SCREEN_TITLES = {
   campanhas: "Campanhas", campanha: "Campanha", relatorio: "Relatório", publicacoes: "Publicações",
   configuracoes: "Configurações", perfil: "Perfil", entrar: "Entrar", mudar: "Mudar de endereço",
 };
+let PREV_NAV = null;  // where the user came from before opening a detail screen
+const BACK_LABELS = { quadro: "Quadro", painel: "Painel", pedidos: "Pedidos", cliente: "Cliente" };
 function enterScreen(name) {
   const from = USAGE.screen;
+  if (from && from !== name && from in BACK_LABELS) PREV_NAV = { screen: from, hash: PREV_HASH || `#/${from === "painel" ? "" : from}`, label: BACK_LABELS[from] };
   USAGE.screen = name;
   document.title = SCREEN_TITLES[name] ? `${SCREEN_TITLES[name]} · Pauta` : "Pauta · os pedidos do time, num lugar só";
   if (name !== from) track("screen", { from });
 }
+let PREV_HASH = "";
 
 async function route() {
   const { path, query } = hashParts();
@@ -77,6 +81,7 @@ async function route() {
     if (m) {
       const seq = ++NAV_SEQ;
       enterScreen(screenName(path));
+      PREV_HASH = location.hash || "#/";
       app.innerHTML = spinner();
       LOADING++;
       try {
