@@ -41,9 +41,12 @@
     </aside>
     <header class="topbar">
       <a href="#/" class="brand"><span class="logo" aria-hidden="true"></span>pauta</a>
-      <a href="#/novo" class="btn primary icon-only" aria-label="Novo pedido" id="topnew"></a>
+      <div class="topbar-actions">
+        <button type="button" class="btn ghost icon-only" id="topmenu" aria-label="Menu" aria-expanded="false"></button>
+        <a href="#/novo" class="btn primary icon-only" aria-label="Novo pedido" id="topnew"></a>
+      </div>
     </header>
-    <main id="app" class="main" aria-live="polite"></main>
+    <main id="app" class="main"></main>
     <nav class="tabbar" id="tabbar"></nav>
   </div>
   <div id="gate" class="gate" hidden></div>

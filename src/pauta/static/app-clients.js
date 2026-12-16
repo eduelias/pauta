@@ -91,20 +91,33 @@ async function viewClients(query) {
   app.innerHTML = `<div>
     <div class="head"><div><h1>Clientes</h1><p>${clients.filter((c) => c.state === "Ativo").length} ativos de ${clients.length}.</p></div>
       <div class="actions"><a class="btn primary" href="#/cliente/novo">${icon("plus")}Novo cliente</a></div></div>
-    <div class="toolbar"><div class="search">${icon("search")}<input class="input" id="q" placeholder="Buscar cliente…" value="${esc(q)}"></div>
+    <div class="toolbar"><div class="search">${icon("search")}<input class="input" id="q" placeholder="Buscar cliente…" value="${esc(q)}"><button type="button" class="search-clear" id="qclear" aria-label="Limpar busca" ${q ? "" : "hidden"}>${icon("x")}</button></div>
       <div class="seg" id="states">${["", ...states].map((s) => `<button type="button" data-v="${esc(s)}" class="${s === st ? "on" : ""}">${esc(s === "Encerrado" ? "Inativos" : s || "Todos")} <span class="n">${count(s)}</span></button>`).join("")}</div>
       <div class="ctools"><label class="pick">Ordenar por<select class="input" id="sort">${Object.entries(CLIENT_SORTS).map(([k, [label]]) => `<option value="${k}">${label}</option>`).join("")}</select></label>
         <button type="button" class="btn" id="dir" title="Inverter a ordem"></button>
         <div class="seg views" id="view" role="group" aria-label="Como mostrar os clientes">${[["cards", "grid", "Cartões"], ["list", "list", "Lista"]].map(([v, i, t]) => `<button type="button" data-v="${v}" aria-label="${t}" title="${t}">${icon(i)}</button>`).join("")}</div></div></div>
+    <div class="list-count" id="ccount" hidden></div>
     <div id="grid"></div></div>`;
+  const clientHash = () => {
+    const p = new URLSearchParams();
+    if (st) p.set("s", st);
+    if (q.trim()) p.set("q", q.trim());
+    const qs = p.toString();
+    return qs ? `#/clientes?${qs}` : "#/clientes";
+  };
   const draw = () => {
+    $("#qclear").hidden = !q;
     const n = q.trim().toLowerCase();
     const list = sortClients(clients.filter((c) => (!st || c.state === st) && (!n || [c.name, c.segment, c.contact, c.instagram].join(" ").toLowerCase().includes(n))), pref.sort, pref.dir);
     $("#sort").value = pref.sort;
     $("#dir").textContent = CLIENT_SORTS[pref.sort][3][pref.dir > 0 ? 0 : 1];
     $$("#view button").forEach((b) => { b.classList.toggle("on", b.dataset.v === pref.view); b.setAttribute("aria-pressed", b.dataset.v === pref.view); });
+    const cc = $("#ccount");
+    cc.hidden = !n;
+    if (n) cc.textContent = `Mostrando ${list.length} de ${count(st)}`;
     $("#grid").innerHTML = list.length ? (pref.view === "list" ? clientTable(list, pref) : clientCards(list))
       : `<div class="panel empty"><span class="big">🏢</span>${clients.length ? (st && !n ? `Nenhum cliente ${esc(clientStateLabel(st).toLowerCase())}.` : "Nenhum cliente encontrado.") : "Nenhum cliente ainda. Comece cadastrando o primeiro."}</div>`;
+    keepHash(clientHash());
   };
   const choose = (change, what) => {
     change();
@@ -115,12 +128,12 @@ async function viewClients(query) {
   // a column starts in its own direction; asking for the same one again turns it round
   const order = (key) => choose(() => { pref.dir = key === pref.sort ? -pref.dir : CLIENT_SORTS[key][1]; pref.sort = key; }, "sort");
   $("#q").addEventListener("input", (e) => { q = e.target.value; draw(); });
+  $("#qclear").addEventListener("click", () => { q = ""; $("#q").value = ""; $("#q").focus(); draw(); });
   $("#states").addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
     st = b.dataset.v;
     $$("#states button").forEach((x) => x.classList.toggle("on", x === b));
-    keepHash(st ? `#/clientes?s=${encodeURIComponent(st)}` : "#/clientes");
     draw();
   });
   $("#sort").addEventListener("change", (e) => choose(() => { pref.sort = e.target.value; pref.dir = CLIENT_SORTS[pref.sort][1]; }, "sort"));

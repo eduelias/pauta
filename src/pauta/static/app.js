@@ -255,8 +255,23 @@ const ICONS = {
   sparkle: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
   chart: '<path d="M3 3v18h18"/><path d="m7 15 4-5 4 3 5-7"/>',
   gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+
+// Optional theme override stored in localStorage ("light" | "dark" | "" = system).
+function readTheme() {
+  try { const t = localStorage.getItem("pauta.theme") || ""; return t === "light" || t === "dark" ? t : ""; }
+  catch { return ""; }
+}
+function applyTheme(t) {
+  const clean = t === "light" || t === "dark" ? t : "";
+  if (clean) document.documentElement.dataset.theme = clean;
+  else delete document.documentElement.dataset.theme;
+  try { if (clean) localStorage.setItem("pauta.theme", clean); else localStorage.removeItem("pauta.theme"); } catch { /* private mode */ }
+}
+applyTheme(readTheme());
 
 function hue(s) {
   let h = 0;
@@ -434,7 +449,12 @@ function renderShell() {
   $("#sidefoot").innerHTML = `<button class="me-chip" id="mechip">${avatar(ME.name, "md round", ME.avatar)}<div><b>${esc(ME.name)}</b><span>${ME.is_admin ? "Administrador" : "Membro"}</span></div></button>`;
   const top = $("#topnew");
   top.outerHTML = `<a href="#/perfil" id="topnew" aria-label="Seu perfil">${avatar(ME.name, "md round", ME.avatar)}</a>`;
-  $("#mechip").addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(); });
+  const tm = $("#topmenu");
+  if (tm) {
+    tm.innerHTML = icon("menu");
+    tm.onclick = (e) => { e.stopPropagation(); toggleMenu(true); };
+  }
+  $("#mechip").addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(false); });
   // the live release, small, next to the name (sidebar and phone top bar)
   $$(".brand").forEach((b) => {
     b.setAttribute("href", logoHash());
@@ -452,18 +472,26 @@ function markNav() {
   $$("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === want));
 }
 
-function toggleMenu() {
+function toggleMenu(mobile = false) {
   const old = $(".menu");
-  if (old) { old.remove(); return; }
+  const tm = $("#topmenu");
+  if (old) { old.remove(); tm?.setAttribute("aria-expanded", "false"); return; }
   const m = document.createElement("div");
-  m.className = "menu";
-  m.innerHTML = `<a href="#/perfil">${icon("user")}Meu perfil</a>
+  m.className = "menu" + (mobile ? " topmenu" : "");
+  const extra = mobile ? [
+    ["#/quadro", "board", "Quadro"],
+    ...(finVisible() ? [FIN_NAV] : []),
+    ...(pubVisible() ? [PUB_NAV] : []),
+  ].map(([h, i, t]) => `<a href="${h}">${icon(i)}${t}</a>`).join("") : "";
+  m.innerHTML = `${extra}${extra ? '<div class="menu-sep"></div>' : ""}<a href="#/perfil">${icon("user")}Meu perfil</a>
     <a href="#/configuracoes">${icon("gear")}Configurações</a>
     ${ME.auth ? `<button data-act="logout">${icon("logout")}Sair</button>` : ""}`;
-  $(".side").appendChild(m);
+  (mobile ? $(".topbar") : $(".side")).appendChild(m);
+  if (mobile) tm?.setAttribute("aria-expanded", "true");
+  const close = () => { m.remove(); tm?.setAttribute("aria-expanded", "false"); };
   m.addEventListener("click", (e) => {
     if (e.target.closest("[data-act]")?.dataset.act === "logout") logout();
-    m.remove();
+    close();
   });
-  setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }));
+  setTimeout(() => document.addEventListener("click", close, { once: true }));
 }

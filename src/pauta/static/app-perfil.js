@@ -46,6 +46,10 @@ async function viewProfile() {
       </div>
       <div class="mt"><button class="btn" id="saveme">${icon("check")}Salvar</button></div>` : ""}
     </section>
+    <section class="panel mt" id="appearance">
+      <div class="panel-head"><h2>Aparência</h2><span class="muted small">Só neste navegador</span></div>
+      <div class="seg" id="themepick" role="group" aria-label="Tema">${[["", "Sistema"], ["light", "Claro"], ["dark", "Escuro"]].map(([v, label]) => `<button type="button" data-theme="${v}" class="${readTheme() === v ? "on" : ""}" aria-pressed="${readTheme() === v}">${label}</button>`).join("")}</div>
+    </section>
     ${ME.auth ? `<section class="panel mt" id="passkeys">
       <div class="panel-head"><h2>${icon("key")}Passkeys</h2><span class="muted small">${keys.length} ${keys.length === 1 ? "aparelho" : "aparelhos"}</span></div>
       <p class="muted small" style="margin-top:-6px">Cada aparelho em que você entra tem a própria passkey. Dê nomes para saber qual é qual e tire a de um aparelho que você não usa mais.</p>
@@ -72,6 +76,12 @@ async function viewProfile() {
       toast("Salvo");
       viewProfile();
     } catch (e) { toast(e.message, true); }
+  });
+  $("#themepick")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-theme]");
+    if (!b) return;
+    applyTheme(b.dataset.theme);
+    $$("#themepick button").forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
   });
   $("#addkey")?.addEventListener("click", async () => { if (await addPasskey()) viewProfile(); });
   $("#newlink")?.addEventListener("click", () => makeMoveLink("me", ME.name, true));

@@ -38,9 +38,16 @@ function screenName(path) {
   return a === "cliente" && b === "novo" ? "cliente_novo" : a;
 }
 
+const SCREEN_TITLES = {
+  painel: "Painel", quadro: "Quadro", pedidos: "Pedidos", pedido: "Pedido", novo: "Novo pedido",
+  clientes: "Clientes", cliente: "Cliente", cliente_novo: "Novo cliente", financeiro: "Financeiro",
+  campanhas: "Campanhas", campanha: "Campanha", relatorio: "Relatório", publicacoes: "Publicações",
+  configuracoes: "Configurações", perfil: "Perfil", entrar: "Entrar", mudar: "Mudar de endereço",
+};
 function enterScreen(name) {
   const from = USAGE.screen;
   USAGE.screen = name;
+  document.title = SCREEN_TITLES[name] ? `${SCREEN_TITLES[name]} · Pauta` : "Pauta · os pedidos do time, num lugar só";
   if (name !== from) track("screen", { from });
 }
 

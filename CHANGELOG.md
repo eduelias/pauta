@@ -10,6 +10,16 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Changed
+
+- **Mais polimento de interface e celular.** Menu superior no celular com acesso a Quadro,
+  Configurações e Perfil de qualquer tela, atalhos por coluna no Quadro no celular, botão
+  de limpar busca e contagem filtrada em Pedidos e Clientes (com busca mantida no endereço
+  em Clientes), indicador de salvamento no detalhe do pedido, seletor de métricas retrátil
+  e gráficos diários interativos em Campanhas, barra de compartilhamento em duas linhas no
+  relatório, seletor de tema (Sistema, Claro, Escuro) em Perfil, título da aba por tela e
+  melhor contraste em textos secundários.
+
 ## [1.25.1] - 2026-12-14
 
 ### Fixed
