@@ -63,6 +63,7 @@ SCREENS = (
     "financeiro",
     "campanhas",
     "campanha",
+    "relatorio",
     "publicacoes",
     "configuracoes",
     "perfil",

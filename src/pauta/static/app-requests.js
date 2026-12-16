@@ -77,6 +77,7 @@ async function viewBoard() {
   app.innerHTML = `<div>
     <div class="head"><div><h1>Quadro</h1><p><span class="board-hint-drag">Arraste um cartão para mudar o status.</span><span class="board-hint-touch">Toque em um cartão para ver ou mudar o status.</span></p></div>
       <div class="actions"><label class="toggle"><input type="checkbox" id="showc" ${showCancelled ? "checked" : ""}>Cancelados</label></div></div>
+    <nav class="seg board-jump" id="boardjump" aria-label="Colunas do quadro">${cols.map((s) => `<button type="button" data-col="${s}">${esc(STATUS()[s])} <span class="n">${inCol(s).length}</span></button>`).join("")}</nav>
     <div class="board-wrap"><div class="board ${showCancelled ? "with-cancelled" : ""}" style="--cols:${cols.length}">
       ${cols.map((s) => {
         const list = inCol(s);
@@ -87,6 +88,27 @@ async function viewBoard() {
         </div>`;
       }).join("")}
     </div></div></div>`;
+  $("#boardjump").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-col]");
+    if (b) $(`.col[data-status="${b.dataset.col}"]`)?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  });
+  $$(".qact").forEach((b) => b.addEventListener("click", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const id = Number(b.dataset.qact), to = b.dataset.to;
+    const r = REQS.find((x) => x.id === id);
+    if (!r || r.status === to) return;
+    b.disabled = true;
+    const sy = window.scrollY;
+    try {
+      await api("PATCH", `/api/requests/${id}`, { status: to });
+      track("request_status", { from: r.status, to, via: "board" });
+      toast(`#${id} → ${STATUS()[to]}`);
+      await viewBoard();
+      window.scrollTo(0, sy);
+      if (to === "done") offerCampaignLink(r);
+    } catch (err) { toast(err.message, true); b.disabled = false; }
+  }));
   $("#showc").addEventListener("change", (e) => {
     showCancelled = e.target.checked;
     viewBoard().catch((err) => { showCancelled = e.target.checked = !showCancelled; toast(err.message, true); });
@@ -157,19 +179,25 @@ async function viewList(query) {
     <div class="head"><div><h1>Pedidos</h1><p>Tudo o que foi pedido, do mais urgente ao menos.</p></div>
       <div class="actions"><a class="btn primary" href="#/novo">${icon("plus")}Novo pedido</a></div></div>
     <div class="toolbar">
-      <div class="search">${icon("search")}<input class="input" id="q" placeholder="Buscar cliente, tipo, texto…" value="${esc(q)}"></div>
+      <div class="search">${icon("search")}<input class="input" id="q" placeholder="Buscar cliente, tipo, texto…" value="${esc(q)}"><button type="button" class="search-clear" id="qclear" aria-label="Limpar busca" ${q ? "" : "hidden"}>${icon("x")}</button></div>
       <select class="input" id="cl"><option value="">Todos os clientes</option>${clients.map(([id, n]) => `<option value="${id}" ${String(id) === client ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
     </div>
     <div class="seg" id="filters" style="margin-bottom:16px">${FILTERS.map(([k, t]) => `<button type="button" data-f="${k}" class="${k === f ? "on" : ""}">${t} <span class="n">${fcount(k)}</span></button>`).join("")}</div>
+    <div class="list-count" id="rowcount" hidden></div>
     <div id="rows"></div></div>`;
   const draw = () => {
+    $("#qclear").hidden = !q;
     $$("#filters button").forEach((b) => { $("span.n", b).textContent = fcount(b.dataset.f); });
     const needle = q.trim().toLowerCase();
+    const totalInFilter = fcount(f);
     let rows = reqs.filter((r) =>
       matchStatus(r, f) &&
       (!client || String(r.client) === client) &&
       (!needle || [r.client_name, r.kind, r.what, r.goal, r.missing, `#${r.id}`].join(" ").toLowerCase().includes(needle)));
     rows = ["done", "cancelled", "all"].includes(f) ? rows.sort((a, b) => b.id - a.id) : rows.sort(sortOpen);
+    const rc = $("#rowcount");
+    rc.hidden = !needle;
+    if (needle) rc.textContent = `Mostrando ${rows.length} de ${totalInFilter}`;
     $("#rows").innerHTML = rows.length ? `<table class="table"><thead><tr><th>Nº</th><th>Cliente</th><th>Tipo</th><th>O que fazer</th><th>Prazo</th><th>Status</th></tr></thead><tbody>
       ${rows.map((r) => `<tr data-id="${r.id}"><td class="num">#${r.id}</td>
         <td><span class="cl">${avatar(r.client_name)}${esc(r.client_name)}</span>${r.client_state === "Encerrado" ? '<span class="muted small">Cliente inativo · histórico</span>' : ""}</td>
@@ -188,6 +216,7 @@ async function viewList(query) {
     clearTimeout(typing);  // one `search` per pause in typing, not one per key
     if (q.trim()) typing = setTimeout(() => track("search", { what: "text" }), 800);
   });
+  $("#qclear").addEventListener("click", () => { q = ""; $("#q").value = ""; $("#q").focus(); draw(); });
   $("#cl").addEventListener("change", (e) => { client = e.target.value; if (client) track("filter", { what: "client" }); draw(); });
   $("#filters").addEventListener("click", (e) => {
     const b = e.target.closest("[data-f]");
@@ -262,7 +291,7 @@ function filesPanel(r) {
     <div id="sharebox"></div>
     <div id="uploads"></div>
     <div class="files" id="filelist">${fileList(r)}</div>
-    <p class="muted small mt">Ou arraste para cá. Até ${F.max_mb} MB por arquivo; ficam no OneDrive do time.</p>
+    <p class="muted small mt">Ou arraste ou cole (⌘V) aqui. Até ${F.max_mb} MB por arquivo; ficam no OneDrive do time.</p>
   </div>`;
 }
 
@@ -364,6 +393,14 @@ function bindFiles(get, set) {
   panel.addEventListener("dragover", (e) => { e.preventDefault(); panel.classList.add("drop"); });
   panel.addEventListener("dragleave", () => panel.classList.remove("drop"));
   panel.addEventListener("drop", (e) => { e.preventDefault(); panel.classList.remove("drop"); upload([...e.dataTransfer.files]); });
+  const onPaste = (e) => {
+    if (!panel.isConnected) { document.removeEventListener("paste", onPaste); return; }
+    const files = [...(e.clipboardData?.files || [])];
+    if (!files.length) return;
+    e.preventDefault();
+    upload(files);
+  };
+  document.addEventListener("paste", onPaste);
   $("#share").addEventListener("click", async () => {
     try {
       const { url } = await api("POST", `/api/requests/${get().id}/share`);
@@ -384,13 +421,14 @@ async function viewRequest(_q, id) {
   let r = await api("GET", `/api/requests/${id}`);
   const o = BOOT.options;
   const c = r.client_info;
+  const back = PREV_NAV || { hash: "#/pedidos", label: "Pedidos" };
   app.innerHTML = `<div>
-    <div class="crumb"><a href="#/pedidos">Pedidos</a><span>/</span><span>#${r.id}</span></div>
+    <div class="crumb"><a href="${esc(back.hash)}">${esc(back.label)}</a><span>/</span><span>#${r.id}</span></div>
     <div class="req">
       <div>
         <div class="row-gap"><a class="cl" href="#/cliente/${c.id}">${avatar(c.name, "md")}<span style="font-size:16px">${esc(c.name)}</span></a>${r.kind ? `<span class="tag accent">${esc(r.kind)}</span>` : ""}</div>
         <div class="quiet"><textarea class="input req-title" data-f="what" rows="1" aria-label="O que precisa ser feito">${esc(r.what)}</textarea></div>
-        <div class="req-meta">${personAvatar(r.created_by, r.created_by_name || "?")}<span>Pedido por <b>${esc(r.created_by_name || "—")}</b> · ${esc(ago(r.created))}</span><span id="duebadge">${dueBadge(r)}</span></div>
+        <div class="req-meta">${personAvatar(r.created_by, r.created_by_name || "?")}<span>Pedido por <b>${esc(r.created_by_name || "—")}</b> · ${esc(ago(r.created))}</span><span id="duebadge">${dueBadge(r)}</span><span class="save-state" id="savestate" role="status" aria-live="polite"></span></div>
         <div class="panel">
           <div class="section-title">Status</div>
           ${seg("status", Object.keys(o.status), r.status, o.status, "statuses")}
@@ -423,7 +461,8 @@ async function viewRequest(_q, id) {
         ${filesPanel(r)}
         <div class="panel">
           <div class="section-title">${icon("msg")} Conversa e histórico</div>
-          <div class="compose"><textarea class="input" id="comment" placeholder="Escreva uma mensagem para o time…" rows="1"></textarea><button class="btn primary icon-only" id="send" aria-label="Enviar">${icon("send")}</button></div>
+          <div class="compose"><textarea class="input" id="comment" placeholder="Escreva uma mensagem para o time…" rows="1"></textarea><button class="btn primary icon-only" id="send" aria-label="Enviar" title="Enviar (⌘ Enter)">${icon("send")}</button></div>
+          <div class="compose-hint muted small">⌘ Enter para enviar</div>
           <div class="timeline mt" id="tl">${timeline(r)}</div>
         </div>
       </div>
@@ -448,7 +487,16 @@ async function viewRequest(_q, id) {
   // a row's name is a plain cell beside its field: the field gets it as its label
   $$(".kv .k", root).forEach((k) => $("[data-f]", k.nextElementSibling)?.setAttribute("aria-label", k.textContent));
 
+  let saveTimer;
+  const setSave = (txt, cls = "") => {
+    const s = $("#savestate", root);
+    if (!s) return;
+    s.textContent = txt;
+    s.className = "save-state" + (cls ? ` ${cls}` : "");
+  };
   const save = async (patch, el) => {
+    clearTimeout(saveTimer);
+    setSave("Salvando…");
     try {
       r = await api("PATCH", `/api/requests/${r.id}`, patch);
       if (!root.isConnected) return true;
@@ -457,8 +505,10 @@ async function viewRequest(_q, id) {
       const done = $('[data-f="done_on"]');
       if (done && document.activeElement !== done) done.value = r.done_on || "";
       if (el) { el.classList.remove("saved-flash"); void el.offsetWidth; el.classList.add("saved-flash"); }
+      setSave("Salvo", "ok");
+      saveTimer = setTimeout(() => setSave(""), 2400);
       return true;
-    } catch (e) { toast(e.message, true); return false; }
+    } catch (e) { setSave("Erro ao salvar", "err"); toast(e.message, true); return false; }
   };
   // A save that fails leaves the page as the server has it: a list, a date or a row of
   // buttons goes back (lit, it would say something that isn't so, and a second tap on a lit
@@ -577,6 +627,7 @@ async function viewNew(_q, clientId) {
           <div class="seg" id="quickdue" style="margin-top:4px">${[["Hoje", 0], ["Amanhã", 1], ["+3 dias", 3], ["+1 semana", 7]].map(([l, n]) => `<button type="button" class="chip" data-d="${addDays(t, n)}">${l}</button>`).join("")}</div></div>
         <div class="field"><label>Prioridade</label>${seg("priority", o.priority, "Média")}</div>
       </div>
+      <p class="warnbox mt" id="ferr" role="alert" hidden></p>
       <div class="spread mt-lg"><a class="btn ghost" href="#/">Cancelar</a><button class="btn primary big" type="submit">${icon("send")}Enviar pedido</button></div>
     </form></div>`;
   const f = $("#f");
@@ -603,15 +654,16 @@ async function viewNew(_q, clientId) {
   });
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const btn = $("button[type=submit]", f);
+    const btn = $("button[type=submit]", f), ferr = $("#ferr", f);
     btn.disabled = true;
+    ferr.hidden = true;
     const data = Object.fromEntries(new FormData(f));
     try {
       const r = await api("POST", "/api/requests", { ...data, ...segs });
       track("request_created", { kind: segs.kind, has_deadline: Boolean(data.due) });
       toast(`Pedido #${r.id} enviado`);
       location.hash = `#/pedido/${r.id}`;
-    } catch (err) { toast(err.message, true); btn.disabled = false; }
+    } catch (err) { ferr.textContent = err.message; ferr.hidden = false; toast(err.message, true); btn.disabled = false; }
   });
 }
 

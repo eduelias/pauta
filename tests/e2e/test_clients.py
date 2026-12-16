@@ -327,6 +327,8 @@ def test_clients_in_the_order_asked_for(admin):
     page.reload()
     expect(sort).to_have_value("open")
     expect(turn).to_have_text("Mais primeiro")
+    expect(names).to_have_text([OFICINA])
+    page.click("#qclear")
     expect(names).to_have_text([BISTRO, OFICINA, OTICA])
 
 

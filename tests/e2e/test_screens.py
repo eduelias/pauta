@@ -226,3 +226,55 @@ def test_pedidos_counts_and_phone_ux(signed_in, live):
     expect(page.locator("#filters button[data-f='done'] .n")).to_have_text(str(n_done))
     expect(page.locator("#filters button[data-f='all'] .n")).to_have_text(str(len(reqs)))
     expect(page.locator("#rows td.kind-cell").first).to_be_visible()
+
+
+def test_mobile_menu_search_clear_theme_and_titles(signed_in, live):
+    """Phone topbar menu reaches Configurações from any screen; search clear, client search
+    hash persistence, request autosave state, screen titles, and manual theme picker work."""
+    base, open_device = signed_in
+    page = open_device(viewport={"width": 390, "height": 844}, is_mobile=True).page
+
+    page.goto(f"{base}/#/quadro")
+    expect(page).to_have_title("Quadro · Pauta")
+    expect(page.locator("#boardjump button")).to_have_count(4)
+    page.click("#topmenu")
+    expect(page.locator(".menu.topmenu a[href='#/configuracoes']")).to_be_visible()
+    page.click(".menu.topmenu a[href='#/configuracoes']")
+    expect(page).to_have_title("Configurações · Pauta")
+
+    page.goto(f"{base}/#/clientes")
+    page.fill("#q", "Clínica")
+    expect(page.locator("#qclear")).to_be_visible()
+    expect(page.locator("#ccount")).to_contain_text("Mostrando")
+    assert "q=Cl" in page.url
+    page.click("#qclear")
+    expect(page.locator("#q")).to_have_value("")
+    expect(page.locator("#qclear")).to_be_hidden()
+
+    page.goto(f"{base}/#/pedido/1")
+    page.locator('[data-f="region"]').fill("Centro")
+    page.locator('[data-f="region"]').blur()
+    expect(page.locator("#savestate")).to_have_text("Salvo")
+
+    page.goto(f"{base}/#/perfil")
+    page.click("#themepick button[data-theme='dark']")
+    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    page.click("#themepick button[data-theme='']")
+    assert page.evaluate("document.documentElement.dataset.theme || ''") == ""
+
+
+def test_board_breadcrumb_and_quick_action(signed_in, live):
+    """Opening a request from Quadro gives a direct Quadro breadcrumb back, and desktop
+    board cards offer a 1-click Concluir action without leaving the board."""
+    base, open_device = signed_in
+    page = open_device().page
+    page.goto(f"{base}/#/quadro")
+    page.locator(".col[data-status='todo'] .rcard").first.click()
+    expect(page.locator(".crumb a")).to_have_text("Quadro")
+    page.locator(".crumb a").click()
+    expect(page.locator(".board")).to_be_visible()
+
+    card = page.locator(".col[data-status='todo'] .rcard").first
+    card.hover()
+    card.locator(".qact").click()
+    expect(page.locator(".col[data-status='done'] .rcard")).to_have_count(1)

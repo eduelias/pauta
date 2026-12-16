@@ -779,13 +779,42 @@ function chart(points, fmt, cur) {
     if (p.v == null) return "";
     const h = Math.max(p.v > 0 ? 1.5 : 0, p.v / max * (H - 2));
     const x = i * bw + bw * 0.15, w = Math.max(1, bw * 0.7);
-    return `<rect x="${x.toFixed(1)}" y="${(H - h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"><title>${esc(fmtDate(p.day))}: ${esc(fmtMetric(p.v, fmt, cur))}</title></rect>`;
+    const day = fmtDate(p.day), val = fmtMetric(p.v, fmt, cur);
+    return `<rect x="${x.toFixed(1)}" y="${(H - h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" data-day="${esc(day)}" data-val="${esc(val)}"><title>${esc(day)}: ${esc(val)}</title></rect>`;
   }).join("");
+  const maxLabel = `<span>máx. por dia</span> ${esc(fmtMetric(max, fmt, cur))}`;
   return `<div class="chartbox">
-    <div class="chart-y"><span>máx. por dia</span> ${esc(fmtMetric(max, fmt, cur))}</div>
+    <div class="chart-y" data-default="${esc(maxLabel)}">${maxLabel}</div>
     <svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Por dia, de ${esc(fmtDate(points[0].day))} a ${esc(fmtDate(points[n - 1].day))}">${bars}<line class="axis" x1="0" x2="${W}" y1="${H - 0.5}" y2="${H - 0.5}"/></svg>
     <div class="chart-x"><span>${esc(fmtDate(points[0].day))}</span><span>${esc(fmtDate(points[n - 1].day))}</span></div>
   </div>`;
+}
+function bindCharts(root) {
+  $$(".chartbox", root).forEach((box) => {
+    const svg = $(".chart", box), y = $(".chart-y", box);
+    if (!svg || !y) return;
+    const bars = $$("rect[data-day]", svg);
+    if (!bars.length) return;
+    const show = (bar) => {
+      bars.forEach((b) => b.classList.toggle("active", b === bar));
+      y.innerHTML = bar ? `<span>${esc(bar.dataset.day)}</span> ${esc(bar.dataset.val)}` : y.dataset.default;
+    };
+    const pick = (e) => {
+      const boxRect = svg.getBoundingClientRect();
+      if (!boxRect.width) return;
+      const relX = (e.clientX - boxRect.left) / boxRect.width * 600;
+      let best = bars[0], dist = Infinity;
+      for (const b of bars) {
+        const cx = Number(b.getAttribute("x")) + Number(b.getAttribute("width")) / 2;
+        const d = Math.abs(cx - relX);
+        if (d < dist) { dist = d; best = b; }
+      }
+      show(best);
+    };
+    svg.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") pick(e); });
+    svg.addEventListener("click", pick);
+    svg.addEventListener("pointerleave", () => show(null));
+  });
 }
 function dayPoints(k, since, until, metric) {
   const byDay = Object.fromEntries((k.days || []).map((d) => [d.day, d]));
@@ -840,6 +869,8 @@ async function viewCampaign(query, id) {
   };
   const when = [k.started ? `desde ${esc(fmtDate(k.started, { day: "2-digit", month: "2-digit", year: "numeric" }))}` : "",
     k.ended ? `até ${esc(fmtDate(k.ended, { day: "2-digit", month: "2-digit", year: "numeric" }))}` : ""].filter(Boolean).join(" · ");
+  let chipsOpen = false;
+  const pickedCount = () => picked.filter((key) => defs[key]).length;
   app.innerHTML = `<div>
     <div class="crumb"><a href="#/campanhas">Campanhas</a><span>/</span><span>${esc(k.name)}</span></div>
     <div class="head"><div>
@@ -850,10 +881,18 @@ async function viewCampaign(query, id) {
     ${periodPicker(st)}
     <p class="muted small synced" id="synced">${syncLine(doc.last_sync)}</p>
     <p class="muted small chips-note">As métricas marcadas aqui são as que entram no relatório para o cliente.</p>
-    <div class="chips" id="metrics">${chips()}</div>
+    <button type="button" class="btn small chips-toggle" id="metricstoggle" aria-expanded="false">Métricas (${pickedCount()}) ▾</button>
+    <div class="chips collapsed" id="metrics">${chips()}</div>
     <div class="mcards" id="cards">${cards()}</div>
     <section class="panel links" id="links" ${doc.links?.length ? "" : "hidden"}>${linksPanel(doc.links || [])}</section>
   </div>`;
+  bindCharts($("#cards"));
+  $("#metricstoggle").addEventListener("click", (e) => {
+    chipsOpen = !chipsOpen;
+    $("#metrics").classList.toggle("collapsed", !chipsOpen);
+    e.currentTarget.setAttribute("aria-expanded", String(chipsOpen));
+    e.currentTarget.textContent = `Métricas (${pickedCount()}) ${chipsOpen ? "▴" : "▾"}`;
+  });
   bindPeriod(st, () => viewCampaign(new URLSearchParams(periodQuery(st)), id));
   // Revogar: the link is a 404 from then on; the row stays in the list as history
   const links = $("#links");  // this campaign's, wherever the person is when Revogar answers
@@ -886,6 +925,9 @@ async function viewCampaign(query, id) {
     try { localStorage.setItem("pauta.metrics", JSON.stringify(picked)); } catch { /* not remembered */ }
     $("#metrics").innerHTML = chips();
     $("#cards").innerHTML = cards();
+    bindCharts($("#cards"));
+    const mt = $("#metricstoggle");
+    if (mt) mt.textContent = `Métricas (${pickedCount()}) ${chipsOpen ? "▴" : "▾"}`;
   });
 }
 
@@ -1046,7 +1088,8 @@ async function viewReport(query, id) {
   const hint = wa ? "" : `<b>${esc(k.client_name || "O cliente")}</b> não tem WhatsApp cadastrado: ${k.client ? `<a href="#/cliente/${k.client}">cadastre o número</a>` : "cadastre o número"} para abrir a conversa daqui.`;
   app.innerHTML = `<div class="report">
     <div class="report-tools">
-      <div class="row-gap"><a class="btn" href="#/campanha/${id}?${periodQuery(st)}">${icon("back")}Voltar à campanha</a>${image}${copy}${share}</div>
+      <div class="report-back"><a class="btn ghost small" href="#/campanha/${id}?${periodQuery(st)}">${icon("back")}Voltar à campanha</a></div>
+      <div class="report-share">${image}${copy}${share}</div>
       ${hint ? `<p class="muted small" id="sharehint">${hint}</p>` : ""}
       <p class="muted small" id="linkinfo">${linkInfo()}</p>
     </div>
