@@ -10,6 +10,8 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+## [1.26.1] - 2026-12-17
+
 ### Fixed
 
 - Os testes de navegador no CI agora têm Postgres e falham se o banco não estiver
@@ -1150,7 +1152,8 @@ The first versioned release. It covers everything since Pauta replaced the
 - The service runs with systemd sandboxing: a read-only system, write access only to its
   own data directory, no privilege escalation.
 
-[Unreleased]: https://github.com/eduelias/pauta/compare/v1.26.0...HEAD
+[Unreleased]: https://github.com/eduelias/pauta/compare/v1.26.1...HEAD
+[1.26.1]: https://github.com/eduelias/pauta/compare/v1.26.0...v1.26.1
 [1.26.0]: https://github.com/eduelias/pauta/compare/v1.25.1...v1.26.0
 [1.25.1]: https://github.com/eduelias/pauta/compare/v1.25.0...v1.25.1
 [1.25.0]: https://github.com/eduelias/pauta/compare/v1.24.0...v1.25.0
