@@ -10,6 +10,11 @@ come along, so their headings below have no links.
 
 ## [Unreleased]
 
+### Fixed
+
+- Os testes de navegador no CI agora têm Postgres e falham se o banco não estiver
+  disponível, em vez de ignorar todos os testes e indicar sucesso.
+
 ## [1.26.0] - 2026-12-16
 
 ### Changed
